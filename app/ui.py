@@ -20,7 +20,6 @@ import html
 import math
 import sqlite3
 import sys
-from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -144,6 +143,69 @@ _CSS = """
   .info-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 24px; }
   .info-grid .k { color: var(--muted); font-size: 12.5px; }
   .info-grid .v { color: var(--text); font-size: 15px; font-weight: 600; margin-top: 2px; }
+
+  /* ---------- Shipment details ---------- */
+  .shipment-header { background:#FFFFFF; border:1px solid var(--border); border-radius:12px;
+                     padding:22px 24px; margin:4px 0 18px; }
+  .shipment-header-top { display:flex; align-items:flex-start; justify-content:space-between;
+                         gap:16px; flex-wrap:wrap; }
+  .shipment-header h1 { margin:0; color:var(--navy); font-size:27px; }
+  .shipment-header-sub { color:var(--muted); margin-top:8px; font-size:14px; }
+  .shipment-kpi-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr));
+                       gap:12px; margin:0 0 24px; }
+  .shipment-kpi { background:#FFFFFF; border:1px solid var(--border); border-radius:10px;
+                  padding:14px 16px; min-width:0; }
+  .shipment-kpi-label { color:var(--muted); font-size:11px; font-weight:700;
+                        letter-spacing:.045em; text-transform:uppercase; }
+  .shipment-kpi-value { color:var(--navy); font-size:20px; font-weight:700;
+                        margin-top:5px; overflow-wrap:anywhere; }
+  .shipment-kpi-ready .shipment-kpi-value { color:var(--green); }
+  .shipment-kpi-blocked .shipment-kpi-value { color:var(--red); }
+  .shipment-kpi-amber .shipment-kpi-value { color:var(--amber); }
+  .shipment-info-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
+                        gap:0 28px; background:#FFFFFF; border:1px solid var(--border);
+                        border-radius:12px; padding:8px 22px; margin-bottom:22px; }
+  .shipment-info-item { padding:13px 0; border-bottom:1px solid #EEF1F4; min-width:0; }
+  .shipment-info-item:nth-last-child(-n+2) { border-bottom:0; }
+  .shipment-info-label { color:var(--muted); font-size:12px; }
+  .shipment-info-value { color:var(--text); font-size:14px; font-weight:600;
+                         margin-top:3px; overflow-wrap:anywhere; }
+  .shipment-finding { background:#FFFFFF; border:1px solid var(--border); border-left:4px solid var(--red);
+                      border-radius:10px; padding:15px 17px; margin:10px 0; }
+  .shipment-finding-head { display:flex; align-items:center; justify-content:space-between;
+                           gap:12px; flex-wrap:wrap; }
+  .shipment-finding-title { color:var(--navy); font-size:15px; font-weight:700; }
+  .shipment-finding-code { color:var(--muted); font-size:12px; font-weight:700; margin-right:8px; }
+  .shipment-finding-explanation { color:var(--text); font-size:13px; margin-top:8px; }
+  .shipment-finding-values { display:flex; gap:18px; flex-wrap:wrap; margin-top:8px;
+                             color:var(--muted); font-size:12px; }
+  .shipment-finding-values strong { color:var(--text); }
+  .shipment-severity { display:inline-block; padding:3px 9px; border-radius:999px;
+                       background:#FBE7E7; color:#B93A3A; font-size:11px; font-weight:700; }
+  .shipment-severity-warning { background:#FCF3DF; color:var(--amber); }
+  @media (max-width:760px) {
+    .shipment-kpi-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .shipment-info-grid { grid-template-columns:1fr; }
+    .shipment-info-item:nth-last-child(2) { border-bottom:1px solid #EEF1F4; }
+    .shipment-info-item:last-child { border-bottom:0; }
+  }
+
+  /* ---------- Documents registry header ---------- */
+  .documents-total { text-align:right; padding-top:7px; color:var(--muted); font-size:13px; }
+  .documents-total strong { color:var(--navy); font-size:19px; margin-right:4px; }
+
+  /* ---------- Profile settings ---------- */
+  div[class*="st-key-profile-header-card"],
+  div[class*="st-key-profile-account-card"],
+  div[class*="st-key-profile-security-card"],
+  div[class*="st-key-profile-permissions-card"] {
+    background:#FFFFFF; border:1px solid var(--border); border-radius:12px;
+    padding:18px 22px; margin-bottom:18px; box-shadow:0 1px 2px rgba(16,24,40,0.04);
+  }
+  .profile-header-name { color:var(--navy); font-size:28px; font-weight:700; line-height:1.2; }
+  .profile-header-role { color:var(--muted); font-size:15px; margin-top:7px; }
+  .profile-avatar-default { width:136px; height:136px; display:block; }
+  .profile-section-note { color:var(--muted); font-size:13px; margin:0 0 12px; }
 
   /* ---------- Badges ---------- */
   .badge { display: inline-block; padding: 3px 11px; border-radius: 999px;
@@ -1111,16 +1173,140 @@ def _shipment(connection: sqlite3.Connection, shipment_id: str) -> dict | None:
     return dict(row) if row is not None else None
 
 
-def _current_documents(connection: sqlite3.Connection, shipment_id: str) -> list[dict]:
+def _shipment_documents(connection: sqlite3.Connection, shipment_id: str) -> list[dict]:
     return _rows(
         connection,
         """
         SELECT d.*, dt.owner_role, dt.editable
         FROM documents d JOIN document_types dt ON dt.document_type = d.document_type
-        WHERE d.shipment_id = ? AND d.is_current = 1 ORDER BY d.document_id
+        WHERE d.shipment_id = ?
+        ORDER BY d.document_type, d.is_current DESC, d.version DESC, d.document_id
         """,
         (shipment_id,),
     )
+
+
+def _shipment_date(value: object) -> str:
+    if value is None or str(value).strip() == "":
+        return "—"
+    text = str(value)
+    try:
+        return datetime.strptime(text[:10], "%Y-%m-%d").strftime("%d.%m.%Y")
+    except ValueError:
+        return text
+
+
+def _shipment_info(items: list[tuple[str, object]]) -> None:
+    cells = "".join(
+        '<div class="shipment-info-item">'
+        f'<div class="shipment-info-label">{html.escape(label)}</div>'
+        f'<div class="shipment-info-value">{html.escape("—" if value is None or str(value) == "" else str(value))}</div>'
+        "</div>"
+        for label, value in items
+    )
+    st.markdown(f'<div class="shipment-info-grid">{cells}</div>', unsafe_allow_html=True)
+
+
+def _shipment_kpis(cards: list[tuple[str, object, str]]) -> None:
+    cells = "".join(
+        f'<div class="shipment-kpi shipment-kpi-{html.escape(tone)}">'
+        f'<div class="shipment-kpi-label">{html.escape(label)}</div>'
+        f'<div class="shipment-kpi-value">{html.escape("—" if value is None or str(value) == "" else str(value))}</div>'
+        "</div>"
+        for label, value, tone in cards
+    )
+    st.markdown(f'<div class="shipment-kpi-grid">{cells}</div>', unsafe_allow_html=True)
+
+
+def _shipment_document_status(value: object) -> str:
+    labels = {"Approved (demo)": "Согласован (демо)", "Draft": "Черновик"}
+    return labels.get(str(value), str(value) if value is not None else "—")
+
+
+def _shipment_finding_value(field_name: str | None, value: object) -> str:
+    if field_name == "status":
+        return _shipment_document_status(value)
+    return _format_finding_value(field_name, value)
+
+
+def _shipment_document_check(
+    document: dict, findings: list[dict], shipment_status: str | None
+) -> tuple[str, str]:
+    if not document["is_current"]:
+        return "Архивная версия — не проверялась", "none"
+    if shipment_status is None:
+        return "Не проверена", "none"
+
+    blocking_rules = sorted({
+        finding["rule_id"]
+        for finding in findings
+        if finding["severity"] == "Block"
+    })
+    if blocking_rules:
+        return (
+            "Блокирующее несоответствие · " + ", ".join(blocking_rules),
+            "blocked",
+        )
+    if findings:
+        rules = sorted({finding["rule_id"] for finding in findings})
+        return "Есть замечания · " + ", ".join(rules), "amber"
+    return "Нарушений не выявлено", "ready"
+
+
+def _render_shipment_document_view(
+    connection: sqlite3.Connection,
+    document: dict,
+    document_findings: list[dict],
+    shipment_status: str | None,
+) -> None:
+    check_label, _ = _shipment_document_check(
+        document, document_findings, shipment_status
+    )
+    st.markdown(
+        f"**{_label(DOC_TYPE_LABELS, document['document_type'], 'Документ')} "
+        f"№ {html.escape(str(document['document_number']))}**"
+    )
+    _shipment_info(
+        [
+            ("Тип документа", _label(DOC_TYPE_LABELS, document["document_type"], "Документ")),
+            ("Номер документа", document["document_number"]),
+            ("Версия", document["version"]),
+            ("Статус документа", _shipment_document_status(document["status"])),
+            ("Результат автоматической проверки", check_label),
+            ("Актуальность", "Текущая версия" if document["is_current"] else "Архивная версия"),
+            ("Дата документа", _shipment_date(document["issue_date"])),
+        ]
+        + [
+            (label, document[field] if document[field] is not None else "—")
+            for field, label in DOC_FIELD_ORDER
+            if field not in {"document_number", "version", "status", "issue_date"}
+        ]
+    )
+
+    history = _rows(
+        connection,
+        "SELECT * FROM edits WHERE document_id = ? ORDER BY edited_at DESC, id DESC",
+        (document["document_id"],),
+    )
+    st.markdown("**История изменений**")
+    if history:
+        st.dataframe(
+            [
+                {
+                    "Время": row["edited_at"],
+                    "Поле": _label(FIELD_LABELS, row["field_name"], "Поле документа"),
+                    "Было": row["value_before"] or "—",
+                    "Стало": row["value_after"] or "—",
+                    "Роль": _label(ROLE_LABELS, row["role"], "—"),
+                    "Причина": row["reason"],
+                }
+                for row in history
+            ],
+            width="stretch",
+            hide_index=True,
+        )
+    else:
+        st.caption("История изменений пуста.")
 
 
 def _parse_value(raw: str, kind: str):
@@ -1223,11 +1409,15 @@ def render_card(connection: sqlite3.Connection, user: dict) -> None:
         return
 
     title_col, back_col = st.columns([4, 1])
+    status_text = _label(VALIDATION_LABELS, shipment["validation_status"])
+    status_badge = _badge(status_text, _validation_tone(shipment["validation_status"]))
     title_col.markdown(
-        f'<h1 style="margin-bottom:0;">Карточка отправки {shipment_id}</h1>'
-        f'<div style="margin-top:6px;">'
-        f'{_badge(_label(VALIDATION_LABELS, shipment["validation_status"]), _validation_tone(shipment["validation_status"]))}'
-        f'</div>',
+        '<div class="shipment-header"><div class="shipment-header-top">'
+        f'<div><h1>{html.escape(str(shipment_id))}</h1>'
+        f'<div class="shipment-header-sub">Покупатель: '
+        f'{html.escape(str(shipment["buyer"] or "—"))} · Контейнер: '
+        f'{html.escape(str(shipment["container_number"] or "—"))}</div></div>'
+        f'<div>{status_badge}</div></div></div>',
         unsafe_allow_html=True,
     )
     with back_col:
@@ -1236,76 +1426,183 @@ def render_card(connection: sqlite3.Connection, user: dict) -> None:
             st.session_state.screen = "registry"
             st.rerun()
 
-    st.write("")
-    _kpi_cards(
+    _shipment_kpis(
         [
-            ("Проверка", _label(VALIDATION_LABELS, shipment["validation_status"]), _validation_tone(shipment["validation_status"])),
+            ("Статус проверки", status_text, _validation_tone(shipment["validation_status"])),
             ("Статус отправки", _label(DISPATCH_LABELS, shipment["dispatch_status"]), ""),
-            ("Масса нетто, кг", shipment["net_weight_kg"], "accent"),
+            ("Масса нетто", f'{shipment["net_weight_kg"]} кг' if shipment["net_weight_kg"] is not None else "—", "accent"),
+            ("Плановая отправка", _shipment_date(shipment["planned_dispatch"]), ""),
         ]
     )
 
     st.subheader("Информация об отправке")
-    _info_card(
+    _shipment_info(
         [
-            ("Покупатель", shipment["buyer"]), ("Марка", shipment["grade"]),
+            ("Покупатель", shipment["buyer"]), ("Марка продукта", shipment["grade"]),
             ("Партия", shipment["batch_number"]), ("Маршрут", shipment["route_id"]),
             ("Станция отправления", shipment["departure_station"]),
             ("Направление", " ".join(part for part in (shipment["destination_country"], shipment["destination_city"]) if part)),
             ("Контейнер", shipment["container_number"]), ("Пломба", shipment["seal_number"]),
-            ("Плановая отправка", shipment["planned_dispatch"]), ("Мест", shipment["bags"]),
+            ("Плановая отправка", _shipment_date(shipment["planned_dispatch"])),
+            ("Количество мест", shipment["bags"]),
             ("Масса брутто, кг", shipment["cargo_gross_weight_kg"]),
+            ("Масса нетто, кг", shipment["net_weight_kg"]),
         ]
     )
 
-    documents = _current_documents(connection, shipment_id)
-    st.subheader("Текущие документы")
-    st.dataframe(
-        [
-            {
-                "Документ": _label(DOC_TYPE_LABELS, doc["document_type"], doc["document_type"]),
-                "Номер": doc["document_number"], "Статус": doc["status"],
-                "Владелец": _label(ROLE_LABELS, doc["owner_role"], "—"),
-                "Редактируемый": "Да" if doc["editable"] else "Нет",
-            }
-            for doc in documents
-        ],
-        width="stretch", hide_index=True,
+    documents = _shipment_documents(connection, shipment_id)
+    findings = _rows(
+        connection,
+        """
+        SELECT f.*, d.document_type
+        FROM findings f
+        LEFT JOIN documents d ON d.document_id = f.document_id
+        WHERE f.shipment_id = ?
+        ORDER BY f.rule_id, f.id
+        """,
+        (shipment_id,),
     )
+    findings_by_document: dict[str, list[dict]] = {}
+    for finding in findings:
+        if finding["document_id"] is not None:
+            findings_by_document.setdefault(finding["document_id"], []).append(finding)
+
+    st.subheader("Документы")
+    if documents:
+        selected_document_id = st.session_state.get("shipment_doc_view")
+        for document in documents:
+            with st.container(border=True):
+                doc_col, version_col, status_col, check_col, action_col = st.columns(
+                    [2.2, 0.9, 1.35, 2.1, 1]
+                )
+                doc_col.markdown(
+                    f"**{_label(DOC_TYPE_LABELS, document['document_type'], 'Документ')}**  \n"
+                    f"№ {document['document_number']}"
+                )
+                version_col.caption(
+                    "Текущая версия" if document["is_current"] else "Архивная версия"
+                )
+                status_col.caption("Статус документа")
+                status_col.markdown(
+                    _badge(
+                        html.escape(_shipment_document_status(document["status"])),
+                        "none",
+                    ),
+                    unsafe_allow_html=True,
+                )
+                check_label, check_tone = _shipment_document_check(
+                    document,
+                    findings_by_document.get(document["document_id"], []),
+                    shipment["validation_status"],
+                )
+                check_col.caption("Автоматическая проверка")
+                check_col.markdown(
+                    _badge(html.escape(check_label), check_tone),
+                    unsafe_allow_html=True,
+                )
+                if action_col.button(
+                    "Просмотреть",
+                    key=f"shipment-doc-view-{document['document_id']}",
+                    width="stretch",
+                ):
+                    st.session_state.shipment_doc_view = document["document_id"]
+                    st.rerun()
+
+        selected_document = next(
+            (
+                document for document in documents
+                if document["document_id"] == selected_document_id
+            ),
+            None,
+        )
+        if selected_document is not None:
+            st.markdown("#### Сведения о документе")
+            if st.button("Скрыть сведения", key="shipment-doc-view-close"):
+                st.session_state.pop("shipment_doc_view", None)
+                st.rerun()
+            _render_shipment_document_view(
+                connection,
+                selected_document,
+                findings_by_document.get(selected_document["document_id"], []),
+                shipment["validation_status"],
+            )
+    else:
+        st.info("Документы по этой отправке не найдены.")
 
     st.subheader("Результаты проверки")
-    findings = _rows(connection, "SELECT * FROM findings WHERE shipment_id = ? ORDER BY rule_id, id", (shipment_id,))
     if not findings:
-        st.success("Несоответствий не найдено. Отправка готова.")
+        if shipment["validation_status"] == "ready":
+            st.success("Несоответствий не найдено. Отправка готова.")
+        elif shipment["validation_status"] == "blocked":
+            st.info("Блокирующий статус установлен; сохранённых результатов проверки нет.")
+        else:
+            st.info("Для этой отправки пока нет результатов проверки.")
     else:
-        frame = pd.DataFrame(
-            [
-                {
-                    "Правило": f["rule_id"], "Проверка": _label(RULE_LABELS, f["rule_id"], f["description"]),
-                    "Документ": f["document_id"],
-                    "Поле": _label(FIELD_LABELS, f["field_name"], f["field_name"] or "—"),
-                    "Ожидается": f["expected_value"], "Факт": f["actual_value"],
-                    "Важность": _label(SEVERITY_LABELS, f["severity"], f["severity"]),
-                    "Ответственный": _label(ROLE_LABELS, f["responsible_role"], "—"),
-                }
-                for f in findings
-            ]
-        )
-        st.dataframe(
-            frame.style.map(lambda v: "color:#B93A3A;font-weight:600;" if v == "Блокирующая" else "", subset=["Важность"]),
-            width="stretch", hide_index=True,
-        )
+        for finding in findings:
+            rule_id = str(finding["rule_id"])
+            title = _label(RULE_LABELS, rule_id, f"Проверка {rule_id}")
+            doc_type = _label(
+                DOC_TYPE_LABELS, finding["document_type"], "документ"
+            )
+            if rule_id == "D01":
+                explanation = (
+                    "Не найден обязательный документ: "
+                        f"{_shipment_finding_value(finding['field_name'], finding['expected_value'])}."
+                )
+            else:
+                field_label = _label(
+                    FIELD_LABELS, finding["field_name"], "данные документа"
+                )
+                explanation = (
+                    f"Значение поля «{field_label}» в документе «{doc_type}» "
+                    "не прошло эту проверку."
+                )
+            severity_class = (
+                "shipment-severity"
+                if finding["severity"] == "Block"
+                else "shipment-severity shipment-severity-warning"
+            )
+            severity = _label(
+                SEVERITY_LABELS, finding["severity"], "Требует внимания"
+            )
+            expected = _shipment_finding_value(
+                finding["field_name"], finding["expected_value"]
+            )
+            actual = _shipment_finding_value(
+                finding["field_name"], finding["actual_value"]
+            )
+            st.markdown(
+                '<div class="shipment-finding"><div class="shipment-finding-head">'
+                f'<div class="shipment-finding-title"><span class="shipment-finding-code">'
+                f'{html.escape(rule_id)}</span>{html.escape(title)}</div>'
+                f'<span class="{severity_class}">{html.escape(severity)}</span></div>'
+                f'<div class="shipment-finding-explanation">{html.escape(explanation)}</div>'
+                '<div class="shipment-finding-values">'
+                f'<span>Ожидалось: <strong>{html.escape(expected)}</strong></span>'
+                f'<span>Фактически: <strong>{html.escape(actual)}</strong></span>'
+                "</div></div>",
+                unsafe_allow_html=True,
+            )
 
-    owned = [doc for doc in documents if doc["owner_role"] == user["role"] and doc["editable"] == 1]
+    owned = [
+        doc for doc in documents
+        if doc["is_current"]
+        and doc["owner_role"] == user["role"]
+        and doc["editable"] == 1
+    ]
+    st.subheader("Редактирование документов")
     if owned:
-        st.subheader("Редактирование моих документов")
-        st.markdown('<div class="muted">Изменения сохраняются с историей, после чего проверка выполняется повторно.</div>', unsafe_allow_html=True)
+        st.markdown(
+            '<div class="muted">Доступны только актуальные документы, разрешённые вашей ролью. '
+            'Изменения сохраняются в истории, затем проверка выполняется повторно.</div>',
+            unsafe_allow_html=True,
+        )
         for document in owned:
             title = _label(DOC_TYPE_LABELS, document["document_type"], document["document_type"])
             with st.expander(f"{title} — {document['document_number']}"):
                 _render_edit_form(connection, user, document)
     else:
-        st.caption("Нет документов, доступных для редактирования вашей ролью.")
+        st.caption("Нет актуальных документов, доступных для редактирования вашей ролью.")
 
     st.divider()
     if shipment["validation_status"] == "blocked":
@@ -1321,33 +1618,171 @@ def render_card(connection: sqlite3.Connection, user: dict) -> None:
 # --------------------------------------------------------------------------
 
 def _document_rows(connection: sqlite3.Connection) -> list[dict]:
-    edits_map = {
-        row["document_id"]: row["last_edit"]
-        for row in connection.execute(
-            "SELECT document_id, MAX(edited_at) AS last_edit FROM edits GROUP BY document_id"
-        )
-    }
     rows = _rows(
         connection,
         """
-        SELECT d.*, dt.owner_role, dt.editable
-        FROM documents d JOIN document_types dt ON dt.document_type = d.document_type
+        SELECT d.*, dt.owner_role, dt.editable, s.container_number,
+               s.validation_status
+        FROM documents d
+        JOIN document_types dt ON dt.document_type = d.document_type
+        JOIN shipments s ON s.shipment_id = d.shipment_id
         ORDER BY d.shipment_id, d.document_type
         """,
     )
+    findings_by_document: dict[str, list[dict]] = {}
+    for finding in _rows(
+        connection,
+        """
+        SELECT document_id, rule_id, field_name, expected_value,
+               actual_value, severity
+        FROM findings
+        WHERE document_id IS NOT NULL
+        ORDER BY rule_id, id
+        """,
+    ):
+        findings_by_document.setdefault(finding["document_id"], []).append(finding)
     for row in rows:
-        row["last_edit"] = edits_map.get(row["document_id"])
+        row["document_findings"] = findings_by_document.get(row["document_id"], [])
     return rows
 
 
-def _render_document_detail(connection: sqlite3.Connection, user: dict, document: dict) -> None:
-    st.subheader(f"Документ {document['document_id']}")
-    _info_card(
-        [(label, document[field] if document[field] is not None else "—")
-         for field, label in DOC_FIELD_ORDER]
-        + [("Текущая версия", "Да" if document["is_current"] else "Нет"),
-           ("Владелец", _label(ROLE_LABELS, document["owner_role"], "—"))]
+def _document_owner_label(document: dict) -> str:
+    if document["document_type"] == "Certificate of origin":
+        return "Только просмотр"
+    return _label(ROLE_LABELS, document["owner_role"], "—")
+
+
+def _document_registry_status_style(value: str) -> str:
+    if value.startswith("Блокирующее несоответствие"):
+        return "color:#B93A3A;background-color:#FBE7E7;font-weight:700;"
+    if value.startswith("Есть замечания"):
+        return "color:#9A6B00;background-color:#FCF3DF;font-weight:700;"
+    if value == "Нарушений не выявлено":
+        return "color:#1E7A4D;background-color:#E6F4EC;font-weight:700;"
+    if "· Текущая" in value or "· Архивная" in value:
+        return "color:#2266A8;font-weight:600;"
+    return "color:#5B6672;"
+
+
+def _document_registry_version_label(document: dict) -> str:
+    version_state = "Текущая" if document["is_current"] else "Архивная"
+    return f"{document['version']} · {version_state}"
+
+
+def _document_validation_filter_label(document: dict) -> str:
+    check_label, tone = _shipment_document_check(
+        document, document["document_findings"], document["validation_status"]
     )
+    if tone == "blocked":
+        return "Есть блокирующие ошибки"
+    if tone == "amber":
+        return "Есть замечания"
+    if tone == "ready":
+        return "Нарушений не выявлено"
+    return check_label
+
+
+def _reset_documents_page() -> None:
+    st.session_state.documents_page = 1
+
+
+def _set_documents_page(page: int) -> None:
+    st.session_state.documents_page = page
+
+
+def _document_for_cell_selection(
+    page_rows: list[dict], selected_cells: list[tuple[int, int]]
+) -> dict | None:
+    if not selected_cells:
+        return None
+    row_index = selected_cells[0][0]
+    return page_rows[row_index] if 0 <= row_index < len(page_rows) else None
+
+
+def _sort_documents(
+    documents: list[dict], sort_by: str, descending: bool
+) -> list[dict]:
+    sort_keys = {
+        "Отправка": lambda row: str(row["shipment_id"]).casefold(),
+        "Тип документа": lambda row: _label(
+            DOC_TYPE_LABELS, row["document_type"], row["document_type"]
+        ).casefold(),
+        "Номер документа": lambda row: str(row["document_number"]).casefold(),
+        "Контейнер": lambda row: str(row["container_number"] or "").casefold(),
+        "Версия": lambda row: int(row["version"]),
+        "Ответственная роль": lambda row: _document_owner_label(row).casefold(),
+        "Статус проверки": lambda row: _document_validation_filter_label(row).casefold(),
+    }
+    return sorted(documents, key=sort_keys[sort_by], reverse=descending)
+
+
+def _render_document_detail(connection: sqlite3.Connection, user: dict, document: dict) -> None:
+    check_label, check_tone = _shipment_document_check(
+        document, document["document_findings"], document["validation_status"]
+    )
+    version_label = (
+        f"{'Текущая' if document['is_current'] else 'Архивная'} · "
+        f"версия {document['version']}"
+    )
+    _info_card(
+        [
+            ("Номер документа", document["document_number"]),
+            ("Отправка", document["shipment_id"]),
+            ("Контейнер", document["container_number"] or "—"),
+            ("Версия", version_label),
+            ("Ответственная роль", _document_owner_label(document)),
+            ("Статус документа", _shipment_document_status(document["status"])),
+            ("Результат проверки", check_label),
+            ("Дата документа", _shipment_date(document["issue_date"])),
+        ]
+        + [
+            (label, document[field] if document[field] is not None else "—")
+            for field, label in DOC_FIELD_ORDER
+            if field not in {"document_number", "version", "status", "issue_date"}
+        ]
+    )
+
+    if document["document_findings"]:
+        st.markdown("#### Результаты автоматической проверки")
+        for finding in document["document_findings"]:
+            rule_id = str(finding["rule_id"])
+            title = _label(RULE_LABELS, rule_id, f"Проверка {rule_id}")
+            severity = _label(
+                SEVERITY_LABELS, finding["severity"], "Требует внимания"
+            )
+            severity_class = (
+                "shipment-severity"
+                if finding["severity"] == "Block"
+                else "shipment-severity shipment-severity-warning"
+            )
+            field_label = _label(
+                FIELD_LABELS, finding["field_name"], "данные документа"
+            )
+            explanation = (
+                f"Значение поля «{field_label}» документа не прошло проверку."
+            )
+            expected = _shipment_finding_value(
+                finding["field_name"], finding["expected_value"]
+            )
+            actual = _shipment_finding_value(
+                finding["field_name"], finding["actual_value"]
+            )
+            st.markdown(
+                '<div class="shipment-finding"><div class="shipment-finding-head">'
+                f'<div class="shipment-finding-title"><span class="shipment-finding-code">'
+                f'{html.escape(rule_id)}</span>{html.escape(title)}</div>'
+                f'<span class="{severity_class}">{html.escape(severity)}</span></div>'
+                f'<div class="shipment-finding-explanation">{html.escape(explanation)}</div>'
+                '<div class="shipment-finding-values">'
+                f'<span>Ожидалось: <strong>{html.escape(expected)}</strong></span>'
+                f'<span>Фактически: <strong>{html.escape(actual)}</strong></span>'
+                "</div></div>",
+                unsafe_allow_html=True,
+            )
+    elif check_tone == "ready":
+        st.success("По результатам проверки нарушений не выявлено.")
+    else:
+        st.info(check_label)
 
     st.markdown("**История изменений**")
     history = _rows(
@@ -1378,81 +1813,258 @@ def _render_document_detail(connection: sqlite3.Connection, user: dict, document
         st.caption("Документ доступен только для чтения для вашей роли.")
 
 
+def _close_document_dialog() -> None:
+    st.session_state.pop("documents_selected_document", None)
+
+
+def _show_document_dialog(
+    connection: sqlite3.Connection, user: dict, document: dict
+) -> None:
+    title = (
+        f"{_label(DOC_TYPE_LABELS, document['document_type'], 'Документ')} "
+        f"— № {document['document_number']}"
+    )
+
+    @st.dialog(
+        title,
+        width="medium",
+        dismissible=True,
+        on_dismiss=_close_document_dialog,
+    )
+    def show_details() -> None:
+        _render_document_detail(connection, user, document)
+        if st.button("Закрыть", key="document-dialog-close"):
+            _close_document_dialog()
+            st.rerun()
+
+    show_details()
+
+
+def _document_matches(
+    document: dict,
+    *,
+    query: str,
+    document_type: str,
+    validation_status: str,
+    version: str,
+    responsible_role: str,
+) -> bool:
+    if document_type != "Все типы" and _label(
+        DOC_TYPE_LABELS, document["document_type"], document["document_type"]
+    ) != document_type:
+        return False
+    if validation_status != "Все статусы" and _document_validation_filter_label(
+        document
+    ) != validation_status:
+        return False
+    if version == "Текущая" and not document["is_current"]:
+        return False
+    if version == "Архивная" and document["is_current"]:
+        return False
+    if responsible_role != "Все роли" and _document_owner_label(
+        document
+    ) != responsible_role:
+        return False
+    if query:
+        searchable = " ".join(
+            str(document[field] or "")
+            for field in ("document_number", "shipment_id", "container_number")
+        ).casefold()
+        if query not in searchable:
+            return False
+    return True
+
+
 def render_documents(connection: sqlite3.Connection, user: dict) -> None:
     st.title("Документы")
-    st.markdown(
+    rows = _document_rows(connection)
+    header_col, count_col = st.columns([4, 1])
+    header_col.markdown(
         '<div class="page-sub">Центральный реестр документов по всем отправкам</div>',
         unsafe_allow_html=True,
     )
-
-    rows = _document_rows(connection)
-    col1, col2, col3, col4, col5 = st.columns(5)
-    type_filter = col1.selectbox("Тип документа", ["Все"] + list(DOC_TYPE_LABELS.values()))
-    shipment_filter = col2.selectbox("Отправка", ["Все"] + sorted({r["shipment_id"] for r in rows}))
-    status_filter = col3.selectbox("Статус", ["Все"] + sorted({r["status"] for r in rows if r["status"]}))
-    role_filter = col4.selectbox(
-        "Ответственная роль",
-        ["Все"] + sorted({_label(ROLE_LABELS, r["owner_role"], "—") for r in rows}),
+    count_col.markdown(
+        f'<div class="documents-total">Всего документов: '
+        f'<strong>{len(rows)}</strong></div>',
+        unsafe_allow_html=True,
     )
-    current_filter = col5.selectbox("Версия", ["Все", "Текущие", "Неактуальные"])
 
-    def matches(row: dict) -> bool:
-        if type_filter != "Все" and _label(DOC_TYPE_LABELS, row["document_type"], row["document_type"]) != type_filter:
-            return False
-        if shipment_filter != "Все" and row["shipment_id"] != shipment_filter:
-            return False
-        if status_filter != "Все" and row["status"] != status_filter:
-            return False
-        if role_filter != "Все" and _label(ROLE_LABELS, row["owner_role"], "—") != role_filter:
-            return False
-        if current_filter == "Текущие" and not row["is_current"]:
-            return False
-        if current_filter == "Неактуальные" and row["is_current"]:
-            return False
-        return True
+    if "documents_page" not in st.session_state:
+        st.session_state.documents_page = 1
 
-    filtered = [row for row in rows if matches(row)]
-    st.caption(f"Найдено документов: {len(filtered)} из {len(rows)}")
+    search_col, type_col, status_col, version_col, role_col = st.columns(
+        [2.2, 1.4, 1.5, 1, 1.6]
+    )
+    query = search_col.text_input(
+        "Поиск по реестру",
+        placeholder="Номер документа, отправки или контейнера",
+        key="documents-search",
+        on_change=_reset_documents_page,
+    ).strip().casefold()
+    type_options = ["Все"] + sorted(
+        {
+            _label(DOC_TYPE_LABELS, row["document_type"], row["document_type"])
+            for row in rows
+        }
+    )
+    type_filter = type_col.selectbox(
+        "Тип документа",
+        ["Все типы"] + type_options[1:],
+        key="documents-type-filter-v2",
+        on_change=_reset_documents_page,
+    )
+    status_options = sorted(
+        {_document_validation_filter_label(row) for row in rows}
+    )
+    status_filter = status_col.selectbox(
+        "Статус проверки",
+        ["Все статусы"] + status_options,
+        key="documents-validation-filter",
+        on_change=_reset_documents_page,
+    )
+    version_filter = version_col.selectbox(
+        "Версия",
+        ["Все версии", "Текущая", "Архивная"],
+        key="documents-version-filter",
+        on_change=_reset_documents_page,
+    )
+    role_options = ["Все роли"] + sorted({_document_owner_label(row) for row in rows})
+    role_filter = role_col.selectbox(
+        "Ответственная роль",
+        role_options,
+        key="documents-role-filter-v2",
+        on_change=_reset_documents_page,
+    )
+    sort_col, order_col, _spacer = st.columns([1.5, 1.5, 4])
+    sort_by = sort_col.selectbox(
+        "Сортировать по",
+        [
+            "Отправка", "Тип документа", "Номер документа", "Контейнер",
+            "Версия", "Ответственная роль", "Статус проверки",
+        ],
+        key="documents-sort-by",
+        on_change=_reset_documents_page,
+    )
+    sort_order = order_col.selectbox(
+        "Порядок",
+        ["По возрастанию", "По убыванию"],
+        key="documents-sort-order",
+        on_change=_reset_documents_page,
+    )
+
+    filtered = [
+        row for row in rows
+        if _document_matches(
+            row,
+            query=query,
+            document_type=type_filter,
+            validation_status=status_filter,
+            version=version_filter,
+            responsible_role=role_filter,
+        )
+    ]
+    filtered = _sort_documents(
+        filtered, sort_by, descending=sort_order == "По убыванию"
+    )
     if not filtered:
-        st.info("Ничего не найдено.")
+        st.info("По заданным условиям документы не найдены.")
         return
 
-    display = [
-        {
-            "Тип документа": _label(DOC_TYPE_LABELS, row["document_type"], row["document_type"]),
-            "Отправка": row["shipment_id"],
-            "Версия": row["version"],
-            "Текущая": "Текущая" if row["is_current"] else "Неактуальная",
-            "Статус": row["status"],
-            "Ответственная роль": _label(ROLE_LABELS, row["owner_role"], "—"),
-            "Последнее изменение": row["last_edit"] or "—",
-        }
-        for row in filtered
-    ]
+    page_size = 15
+    total_pages = max(1, (len(filtered) + page_size - 1) // page_size)
+    page = min(max(1, st.session_state.documents_page), total_pages)
+    st.session_state.documents_page = page
+    start = (page - 1) * page_size
+    page_rows = filtered[start:start + page_size]
+
+    display = []
+    for row in page_rows:
+        check_label, _ = _shipment_document_check(
+            row, row["document_findings"], row["validation_status"]
+        )
+        display.append(
+            {
+                "Тип документа": _label(
+                    DOC_TYPE_LABELS, row["document_type"], row["document_type"]
+                ),
+                "Номер документа": row["document_number"],
+                "Отправка": row["shipment_id"],
+                "Контейнер": row["container_number"] or "—",
+                "Версия": _document_registry_version_label(row),
+                "Ответственная роль": _document_owner_label(row),
+                "Статус проверки": check_label,
+            }
+        )
+    frame = pd.DataFrame(display)
+    styled_frame = frame.style.map(
+        _document_registry_status_style,
+        subset=["Версия", "Статус проверки"],
+    )
+    st.caption(f"Документы {start + 1}–{start + len(page_rows)} из {len(filtered)}")
+    table_nonce = st.session_state.get("documents_table_nonce", 0)
     event = st.dataframe(
-        _status_styler(pd.DataFrame(display), ["Текущая"]),
-        width="stretch", hide_index=True, on_select="rerun",
-        selection_mode="single-row", key="documents",
+        styled_frame,
+        width="stretch",
+        hide_index=True,
+        height=560,
+        row_height=42,
+        on_select="rerun",
+        selection_mode="single-cell",
+        key=f"documents-registry-table-{table_nonce}-{page}",
+        column_config={
+            "Тип документа": st.column_config.TextColumn(
+                "Тип документа", width=180
+            ),
+            "Номер документа": st.column_config.TextColumn(
+                "Номер документа", width=195
+            ),
+            "Отправка": st.column_config.TextColumn("Отправка", width=90),
+            "Контейнер": st.column_config.TextColumn("Контейнер", width=110),
+            "Версия": st.column_config.TextColumn("Версия", width=105),
+            "Ответственная роль": st.column_config.TextColumn(
+                "Ответственная роль", width=160
+            ),
+            "Статус проверки": st.column_config.TextColumn(
+                "Статус проверки", width=235
+            ),
+        },
     )
-    selected = event.selection.rows if event and event.selection else []
-    if selected:
-        st.session_state.doc_selected = filtered[selected[0]]["document_id"]
+    selected_cells = event.selection.cells if event and event.selection else []
+    selected_document = _document_for_cell_selection(page_rows, selected_cells)
+    if selected_document is not None:
+        st.session_state.documents_selected_document = selected_document["document_id"]
+        st.session_state.documents_table_nonce = table_nonce + 1
 
-    st.markdown('<div class="muted">Нажмите на строку, чтобы открыть документ.</div>', unsafe_allow_html=True)
-    doc_ids = [row["document_id"] for row in filtered]
-    default_id = st.session_state.get("doc_selected")
-    manual = st.selectbox(
-        "Или выберите документ", doc_ids,
-        index=doc_ids.index(default_id) if default_id in doc_ids else 0,
+    page_col, label_col, next_col = st.columns([1, 2, 1])
+    page_col.button(
+        "← Назад",
+        disabled=page <= 1,
+        on_click=_set_documents_page,
+        args=(page - 1,),
+        key="documents-previous-page",
+        width="stretch",
     )
-    if st.button("Открыть документ", type="primary"):
-        st.session_state.doc_selected = manual
+    label_col.markdown(
+        f'<div style="text-align:center;padding-top:8px;color:#667085;">'
+        f'Страница {page} из {total_pages}</div>',
+        unsafe_allow_html=True,
+    )
+    next_col.button(
+        "Вперёд →",
+        disabled=page >= total_pages,
+        on_click=_set_documents_page,
+        args=(page + 1,),
+        key="documents-next-page",
+        width="stretch",
+    )
 
-    chosen_id = st.session_state.get("doc_selected")
-    chosen = next((row for row in rows if row["document_id"] == chosen_id), None)
-    if chosen is not None:
-        st.divider()
-        _render_document_detail(connection, user, chosen)
+    selected_id = st.session_state.get("documents_selected_document")
+    selected_document = next(
+        (row for row in rows if row["document_id"] == selected_id),
+        None,
+    )
+    if selected_document is not None:
+        _show_document_dialog(connection, user, selected_document)
 
 
 # --------------------------------------------------------------------------
@@ -1718,33 +2330,278 @@ def render_analytics(connection: sqlite3.Connection, user: dict) -> None:
 # Профиль
 # --------------------------------------------------------------------------
 
+_DEFAULT_PROFILE_AVATAR = """
+<svg class="profile-avatar-default" viewBox="0 0 136 136" role="img"
+     aria-label="Изображение сотрудника по умолчанию" xmlns="http://www.w3.org/2000/svg">
+  <circle cx="68" cy="68" r="67" fill="#EEF3F8"/>
+  <circle cx="68" cy="49" r="24" fill="#AEBFD1"/>
+  <path d="M22 124c4-25 22-39 46-39s42 14 46 39" fill="#7F96AE"/>
+</svg>
+"""
+
+
+def _save_profile_photo_upload(username: str, widget_key: str) -> None:
+    uploaded_file = st.session_state.get(widget_key)
+    if uploaded_file is None:
+        return
+    try:
+        profile.save_profile_photo(
+            username, uploaded_file.getvalue(), uploaded_file.type
+        )
+    except profile.ProfilePhotoStorageConfigurationError as error:
+        st.session_state.profile_photo_error = str(error)
+    except ValueError as error:
+        st.session_state.profile_photo_error = str(error)
+    except OSError:
+        st.session_state.profile_photo_error = (
+            "Не удалось сохранить фото. Проверьте подключение и доступность "
+            "постоянного диска."
+        )
+    else:
+        st.session_state.pop("profile_photo_error", None)
+        st.session_state.profile_photo_upload_open = False
+        st.session_state.profile_photo_widget_nonce = (
+            st.session_state.get("profile_photo_widget_nonce", 0) + 1
+        )
+        st.session_state.profile_photo_notice = "Фото профиля обновлено."
+
+
+def _open_profile_photo_upload() -> None:
+    st.session_state.profile_photo_upload_open = True
+
+
+def _cancel_profile_photo_upload() -> None:
+    st.session_state.profile_photo_upload_open = False
+    st.session_state.profile_photo_widget_nonce = (
+        st.session_state.get("profile_photo_widget_nonce", 0) + 1
+    )
+
+
+def _delete_profile_photo(username: str) -> None:
+    try:
+        profile.delete_profile_photo(username)
+    except profile.ProfilePhotoStorageConfigurationError as error:
+        st.session_state.profile_photo_error = str(error)
+    except OSError:
+        st.session_state.profile_photo_error = (
+            "Не удалось удалить фото. Проверьте доступность постоянного диска."
+        )
+    else:
+        st.session_state.profile_photo_widget_nonce = (
+            st.session_state.get("profile_photo_widget_nonce", 0) + 1
+        )
+        st.session_state.profile_photo_upload_open = False
+        st.session_state.profile_photo_notice = (
+            "Фото удалено. Отображается изображение по умолчанию."
+        )
+
+
 def render_profile(connection: sqlite3.Connection, user: dict) -> None:
     st.title("Профиль")
-    st.markdown('<div class="page-sub">Данные учётной записи</div>', unsafe_allow_html=True)
-
-    _info_card(
-        [
-            ("Имя сотрудника", profile.display_name(user)),
-            ("Логин", user["username"]),
-            ("Роль", _label(ROLE_LABELS, user["role"])),
-        ]
+    st.markdown(
+        '<div class="page-sub">Данные сотрудника и настройки учётной записи</div>',
+        unsafe_allow_html=True,
     )
-    st.caption("Роль назначается администратором и не может быть изменена в интерфейсе.")
 
-    st.subheader("Имя сотрудника")
-    with st.form("profile-name"):
-        new_name = st.text_input("Отображаемое имя", value="" if user["display_name"] is None else user["display_name"])
-        saved = st.form_submit_button("Сохранить имя", type="primary")
-    if saved:
-        profile.set_display_name(connection, user["username"], new_name)
-        user["display_name"] = new_name.strip() or None
-        st.session_state.user = user
-        st.session_state.flash = "Имя сотрудника сохранено."
-        st.rerun()
+    profile_photo = None
+    photo_storage_error = None
+    try:
+        profile_photo = profile.get_profile_photo(user["username"])
+    except profile.ProfilePhotoStorageConfigurationError as error:
+        photo_storage_error = str(error)
+    except OSError:
+        photo_storage_error = (
+            "Не удалось прочитать фото. Проверьте подключение и доступность "
+            "постоянного диска."
+        )
 
-    st.divider()
+    with st.container(border=True, key="profile-header-card"):
+        photo_col, identity_col = st.columns([1, 4], vertical_alignment="center")
+        with photo_col:
+            if profile_photo:
+                st.image(profile_photo, width=136)
+                st.caption("Ваше фото")
+            else:
+                st.markdown(_DEFAULT_PROFILE_AVATAR, unsafe_allow_html=True)
+                st.caption("Изображение по умолчанию")
+        with identity_col:
+            st.markdown(
+                f'<div class="profile-header-name">'
+                f'{html.escape(profile.display_name(user))}</div>'
+                f'<div class="profile-header-role">'
+                f'{html.escape(_label(ROLE_LABELS, user["role"], "Сотрудник"))}'
+                "</div>",
+                unsafe_allow_html=True,
+            )
+            widget_nonce = st.session_state.get("profile_photo_widget_nonce", 0)
+            photo_widget_key = (
+                f"profile-photo-upload-{user['username']}-{widget_nonce}"
+            )
+            if photo_storage_error:
+                st.error(photo_storage_error)
+            elif st.session_state.get("profile_photo_upload_open", False):
+                st.file_uploader(
+                    "Выберите изображение",
+                    type=["jpg", "jpeg", "png"],
+                    key=photo_widget_key,
+                    help="JPG, JPEG или PNG. Максимальный размер — 2 МБ.",
+                    on_change=_save_profile_photo_upload,
+                    args=(user["username"], photo_widget_key),
+                )
+                st.button(
+                    "Отмена",
+                    key="profile-cancel-photo-upload",
+                    on_click=_cancel_profile_photo_upload,
+                )
+            else:
+                st.button(
+                    "Изменить фото" if profile_photo else "Загрузить фото",
+                    key="profile-open-photo-upload",
+                    on_click=_open_profile_photo_upload,
+                )
+            if profile_photo:
+                st.button(
+                    "Удалить фото",
+                    key="profile-delete-photo",
+                    on_click=_delete_profile_photo,
+                    args=(user["username"],),
+                )
+
+            photo_error = st.session_state.pop("profile_photo_error", None)
+            photo_notice = st.session_state.pop("profile_photo_notice", None)
+            if photo_error:
+                st.error(photo_error)
+            if photo_notice:
+                st.success(photo_notice)
+
+    with st.container(border=True, key="profile-account-card"):
+        st.subheader("Данные учётной записи")
+        with st.form("profile-account-form"):
+            new_name = st.text_input(
+                "Имя сотрудника",
+                value=user["display_name"] or "",
+                placeholder=profile.UNKNOWN_NAME,
+            )
+            login_col, role_col = st.columns(2)
+            login_col.text_input("Логин", value=user["username"], disabled=True)
+            role_col.text_input(
+                "Роль",
+                value=_label(ROLE_LABELS, user["role"]),
+                disabled=True,
+            )
+            saved = st.form_submit_button("Сохранить имя", type="primary")
+        if saved:
+            clean_name = new_name.strip()
+            if not clean_name:
+                st.error("Укажите имя сотрудника.")
+            else:
+                profile.set_display_name(connection, user["username"], clean_name)
+                user["display_name"] = clean_name
+                st.session_state.user = user
+                st.session_state.flash = "Имя сотрудника успешно обновлено."
+                st.rerun()
+
+    security_col, permissions_col = st.columns([1, 1])
+    with security_col:
+        with st.container(border=True, key="profile-security-card"):
+            st.subheader("Безопасность")
+            st.markdown(
+                '<div class="profile-section-note">'
+                'Пароль хранится в виде защищённого хеша.</div>',
+                unsafe_allow_html=True,
+            )
+            if not st.session_state.get("profile_password_form_open"):
+                if st.button("Изменить пароль", key="profile-open-password-form"):
+                    st.session_state.profile_password_form_open = True
+                    st.rerun()
+            else:
+                if st.button("Отмена", key="profile-cancel-password-form"):
+                    st.session_state.profile_password_form_open = False
+                    st.rerun()
+
+                st.caption("Новый пароль должен содержать не менее 12 символов.")
+                with st.form("profile-password-form", clear_on_submit=True):
+                    current_password = st.text_input(
+                        "Текущий пароль", type="password"
+                    )
+                    new_password = st.text_input(
+                        "Новый пароль", type="password"
+                    )
+                    confirm_password = st.text_input(
+                        "Повторите новый пароль", type="password"
+                    )
+                    password_submitted = st.form_submit_button(
+                        "Сохранить новый пароль", type="primary"
+                    )
+
+                if password_submitted:
+                    if not current_password or not new_password or not confirm_password:
+                        st.error("Заполните все поля.")
+                    elif auth.authenticate(
+                        connection, user["username"], current_password
+                    ) is None:
+                        st.error("Текущий пароль указан неверно.")
+                    elif new_password != confirm_password:
+                        st.error("Новый пароль и подтверждение не совпадают.")
+                    elif not new_password.strip():
+                        st.error("Новый пароль не может состоять только из пробелов.")
+                    elif len(new_password) < 12:
+                        st.error("Новый пароль должен содержать не менее 12 символов.")
+                    elif new_password == current_password:
+                        st.error("Новый пароль должен отличаться от текущего.")
+                    else:
+                        auth.set_password(
+                            connection, user["username"], new_password
+                        )
+                        st.session_state.profile_password_form_open = False
+                        st.session_state.flash = "Пароль успешно изменён."
+                        st.rerun()
+
+    with permissions_col:
+        with st.container(border=True, key="profile-permissions-card"):
+            st.subheader("Ваши возможности")
+            allowed_screens = ROLE_NAV[user["role"]]
+            accessible_sections = [
+                _label(SCREEN_LABELS, screen, screen) for screen in allowed_screens
+            ]
+            st.markdown(
+                "**Доступные разделы:** " + " · ".join(accessible_sections)
+            )
+
+            editable_documents = [
+                _label(DOC_TYPE_LABELS, row["document_type"], row["document_type"])
+                for row in connection.execute(
+                    """
+                    SELECT document_type
+                    FROM document_types
+                    WHERE owner_role = ? AND editable = 1
+                    ORDER BY document_type
+                    """,
+                    (user["role"],),
+                )
+            ]
+            if editable_documents:
+                st.markdown(
+                    "**Редактирование документов:** "
+                    + ", ".join(editable_documents)
+                    + "."
+                )
+            else:
+                st.markdown("**Редактирование документов:** недоступно.")
+            if "dispatch" in allowed_screens:
+                st.markdown(
+                    "**Подтверждение отправки:** доступно для готовых отправок."
+                )
+            if user["role"] == dispatch.DISPATCH_ROLE:
+                st.markdown("**Проверка:** доступен запуск проверки всех отправок.")
+
     if st.button("Выйти из системы"):
-        for key in ("user", "screen", "selected_shipment", "flash", "nav_radio", "doc_selected"):
+        for key in (
+            "user", "screen", "selected_shipment", "flash", "nav_radio",
+            "doc_selected", "profile_password_form_open", "profile_photo_error",
+            "profile_photo_notice", "profile_photo_widget_nonce",
+            "profile_photo_upload_open",
+        ):
             st.session_state.pop(key, None)
         st.rerun()
 

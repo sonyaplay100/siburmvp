@@ -8,6 +8,7 @@ textColor = "#344054"
 [server]
 # Required for containerised hosting (Render): no browser, no CORS prompt.
 headless = true
+maxUploadSize = 2
 
 [browser]
 gatherUsageStats = false

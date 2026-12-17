@@ -1,4 +1,4 @@
-"""User profile helpers: display name migration and access.
+"""User profile helpers: display name migration, access and photo storage.
 
 The workbook ``users`` table has ``username`` (login), ``full_name`` and
 ``role``. It has no separate human display name, and the interface was showing
@@ -15,12 +15,137 @@ Nothing here changes authentication, permissions or the imported data.
 
 from __future__ import annotations
 
+import hashlib
+import io
+import os
 import sqlite3
 import sys
+import tempfile
+import warnings
+from pathlib import Path
+
+from PIL import Image, UnidentifiedImageError
 
 from app.db import connect, table_columns
 
 UNKNOWN_NAME = "Имя не указано"
+PROFILE_PHOTOS_ENV = "PROFILE_PHOTOS_DIR"
+MAX_PROFILE_PHOTO_BYTES = 2 * 1024 * 1024
+_LOCAL_PHOTO_DIR = Path(__file__).resolve().parents[1] / "data" / "profile_photos"
+
+
+class ProfilePhotoStorageConfigurationError(RuntimeError):
+    """Raised when durable profile-photo storage is not configured."""
+
+
+def _profile_photo_directory() -> Path:
+    configured_directory = os.environ.get(PROFILE_PHOTOS_ENV, "").strip()
+    uses_postgres = bool(os.environ.get("DATABASE_URL", "").strip())
+    if configured_directory:
+        directory = Path(configured_directory).expanduser()
+        if not directory.is_absolute():
+            raise ProfilePhotoStorageConfigurationError(
+                f"{PROFILE_PHOTOS_ENV} должен содержать абсолютный путь."
+            )
+        if uses_postgres and not os.path.ismount(directory):
+            raise ProfilePhotoStorageConfigurationError(
+                f"Каталог {directory} не является точкой монтирования. "
+                "Подключите постоянный диск Render в этом пути."
+            )
+    elif uses_postgres:
+        raise ProfilePhotoStorageConfigurationError(
+            f"Для сохранения фото на Render подключите постоянный диск и задайте "
+            f"{PROFILE_PHOTOS_ENV}."
+        )
+    else:
+        directory = _LOCAL_PHOTO_DIR
+
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+def _profile_photo_path(username: str) -> Path:
+    if not isinstance(username, str) or not username.strip():
+        raise ValueError("Не удалось определить учётную запись сотрудника.")
+    filename = hashlib.sha256(username.encode("utf-8")).hexdigest() + ".image"
+    return _profile_photo_directory() / filename
+
+
+def _validate_profile_photo(data: bytes, content_type: str | None) -> None:
+    if not data:
+        raise ValueError("Выберите непустой файл изображения.")
+    if len(data) > MAX_PROFILE_PHOTO_BYTES:
+        raise ValueError("Размер фото не должен превышать 2 МБ.")
+    expected_format = {"image/jpeg": "JPEG", "image/png": "PNG"}.get(content_type)
+    if expected_format is None:
+        raise ValueError("Поддерживаются только файлы JPG, JPEG и PNG.")
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(data)) as image:
+                if image.format != expected_format:
+                    raise ValueError(
+                        "Тип файла не соответствует содержимому изображения."
+                    )
+                if image.width > 4096 or image.height > 4096:
+                    raise ValueError(
+                        "Размер изображения не должен превышать 4096 пикселей "
+                        "по каждой стороне."
+                    )
+                image.verify()
+    except ValueError:
+        raise
+    except (
+        Image.DecompressionBombError,
+        Image.DecompressionBombWarning,
+        OSError,
+        UnidentifiedImageError,
+    ) as error:
+        raise ValueError(
+            "Файл не является корректным изображением JPG, JPEG или PNG."
+        ) from error
+
+
+def get_profile_photo(username: str) -> bytes | None:
+    """Read only the photo belonging to ``username`` from durable storage."""
+    path = _profile_photo_path(username)
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def save_profile_photo(username: str, data: bytes, content_type: str | None) -> None:
+    """Validate and atomically replace one employee's profile photo."""
+    _validate_profile_photo(data, content_type)
+    path = _profile_photo_path(username)
+    descriptor, temporary_path = tempfile.mkstemp(
+        prefix=".profile-photo-", dir=path.parent
+    )
+    try:
+        with os.fdopen(descriptor, "wb") as photo_file:
+            photo_file.write(data)
+            photo_file.flush()
+            os.fsync(photo_file.fileno())
+        os.chmod(temporary_path, 0o600)
+        os.replace(temporary_path, path)
+    except OSError:
+        try:
+            os.unlink(temporary_path)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def delete_profile_photo(username: str) -> bool:
+    """Delete only the photo belonging to ``username``."""
+    path = _profile_photo_path(username)
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def ensure_display_name_column(connection: sqlite3.Connection) -> None:
