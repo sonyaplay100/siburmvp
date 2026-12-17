@@ -11,6 +11,47 @@ class SessionState(dict):
 
 
 class RecordDialogStateTests(unittest.TestCase):
+    def test_selected_task_opens_its_shipment_and_close_preserves_tasks_state(
+        self,
+    ) -> None:
+        state = SessionState(
+            screen="tasks",
+            **{
+                "tasks-role-filter": "sales_manager",
+                "tasks-document-filter": "Commercial invoice",
+                "tasks-status-tab": "resolved",
+                "tasks-resolved-table-sales_manager-Commercial invoice": {
+                    "selection": {"rows": [1], "columns": [], "cells": []}
+                },
+            },
+        )
+        task_rows = [
+            {"task_id": 11, "shipment_id": "SHIPMENT-001"},
+            {"task_id": 12, "shipment_id": "SHIPMENT-002"},
+        ]
+
+        with patch.object(ui.st, "session_state", state):
+            self.assertTrue(ui._handle_task_selection(task_rows, [1]))
+            self.assertEqual(
+                state["active_record_dialog"],
+                {"type": "shipment", "id": "SHIPMENT-002"},
+            )
+            ui._close_record_dialog()
+
+        self.assertNotIn("active_record_dialog", state)
+        self.assertEqual(state["screen"], "tasks")
+        self.assertEqual(state["tasks-role-filter"], "sales_manager")
+        self.assertEqual(
+            state["tasks-document-filter"], "Commercial invoice"
+        )
+        self.assertEqual(state["tasks-status-tab"], "resolved")
+        self.assertEqual(
+            state[
+                "tasks-resolved-table-sales_manager-Commercial invoice"
+            ]["selection"]["rows"],
+            [1],
+        )
+
     def test_opening_another_record_retargets_dialog_and_close_preserves_page_state(self) -> None:
         state = SessionState(
             screen="documents",

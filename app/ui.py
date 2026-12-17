@@ -608,6 +608,21 @@ def _close_record_dialog() -> None:
     st.session_state.pop("active_record_dialog", None)
 
 
+def _open_task_shipment_dialog(task_rows: list[dict], row_index: int) -> bool:
+    if not 0 <= row_index < len(task_rows):
+        return False
+    _open_record_dialog("shipment", task_rows[row_index]["shipment_id"])
+    return True
+
+
+def _handle_task_selection(
+    task_rows: list[dict], selected_rows: list[int]
+) -> bool:
+    return bool(selected_rows) and _open_task_shipment_dialog(
+        task_rows, selected_rows[0]
+    )
+
+
 # --------------------------------------------------------------------------
 # Login
 # --------------------------------------------------------------------------
@@ -1466,8 +1481,14 @@ def _confirm_dispatch(connection: sqlite3.Connection, shipment_id: str, role: st
     st.rerun()
 
 
-def render_card(connection: sqlite3.Connection, user: dict) -> None:
-    shipment_id = st.session_state.get("selected_shipment")
+def render_card(
+    connection: sqlite3.Connection,
+    user: dict,
+    shipment_id: str | None = None,
+    *,
+    in_dialog: bool = False,
+) -> None:
+    shipment_id = shipment_id or st.session_state.get("selected_shipment")
     if not shipment_id:
         st.info("Выберите отправку в реестре.")
         if st.button("Перейти в реестр"):
@@ -1479,7 +1500,10 @@ def render_card(connection: sqlite3.Connection, user: dict) -> None:
         st.error("Отправка не найдена.")
         return
 
-    title_col, back_col = st.columns([4, 1])
+    if in_dialog:
+        title_col = st.container()
+    else:
+        title_col, back_col = st.columns([4, 1])
     status_text = _label(VALIDATION_LABELS, shipment["validation_status"])
     status_badge = _badge(status_text, _validation_tone(shipment["validation_status"]))
     title_col.markdown(
@@ -1491,11 +1515,12 @@ def render_card(connection: sqlite3.Connection, user: dict) -> None:
         f'<div>{status_badge}</div></div></div>',
         unsafe_allow_html=True,
     )
-    with back_col:
-        st.write("")
-        if st.button("← К реестру", width="stretch"):
-            st.session_state.screen = "registry"
-            st.rerun()
+    if not in_dialog:
+        with back_col:
+            st.write("")
+            if st.button("← К реестру", width="stretch"):
+                st.session_state.screen = "registry"
+                st.rerun()
 
     _shipment_kpis(
         [
@@ -1975,6 +2000,13 @@ def _render_active_record_dialog(username: str) -> None:
                         "Документ отсутствует. Создание новых документов "
                         "в приложении не предусмотрено."
                     )
+        elif record_type == "shipment":
+            render_card(
+                connection,
+                user,
+                shipment_id=str(record_id),
+                in_dialog=True,
+            )
         else:
             st.error("Не удалось определить тип открываемой записи.")
     finally:
@@ -2464,14 +2496,34 @@ def render_tasks(connection: sqlite3.Connection, user: dict) -> None:
     st.caption(
         "Открытые задачи сохраняются, пока повторная проверка не устранит несоответствие."
     )
-    open_tab, resolved_tab = st.tabs(
-        [f"Открытые · {len(open_tasks)}", f"Завершённые · {len(resolved_tasks)}"]
+    task_tab_labels = {
+        "open": f"Открытые · {len(open_tasks)}",
+        "resolved": f"Завершённые · {len(resolved_tasks)}",
+    }
+    task_tab = st.segmented_control(
+        "Статус задач",
+        options=list(task_tab_labels),
+        default="open",
+        format_func=task_tab_labels.__getitem__,
+        key="tasks-status-tab",
+        label_visibility="collapsed",
     )
 
-    def render_task_table(task_rows: list[dict], empty_text: str) -> None:
+    def render_task_table(
+        task_rows: list[dict], status: str, empty_text: str
+    ) -> None:
         if not task_rows:
             st.info(empty_text)
             return
+        table_key = (
+            f"tasks-{status}-table-{role_filter}-{document_filter}"
+        )
+
+        def open_selected_shipment() -> None:
+            _handle_task_selection(
+                task_rows, st.session_state[table_key].selection.rows
+            )
+
         st.dataframe(
             [
                 {
@@ -2491,12 +2543,19 @@ def render_tasks(connection: sqlite3.Connection, user: dict) -> None:
             ],
             width="stretch",
             hide_index=True,
+            key=table_key,
+            on_select=open_selected_shipment,
+            selection_mode="single-row",
         )
 
-    with open_tab:
-        render_task_table(open_tasks, "Открытых задач по заданным фильтрам нет.")
-    with resolved_tab:
-        render_task_table(resolved_tasks, "Завершённых задач нет.")
+    if task_tab == "resolved":
+        render_task_table(
+            resolved_tasks, "resolved", "Завершённых задач нет."
+        )
+    else:
+        render_task_table(
+            open_tasks, "open", "Открытых задач по заданным фильтрам нет."
+        )
 
 
 # --------------------------------------------------------------------------
