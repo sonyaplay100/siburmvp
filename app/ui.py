@@ -1817,9 +1817,7 @@ def _close_document_dialog() -> None:
     st.session_state.pop("documents_selected_document", None)
 
 
-def _show_document_dialog(
-    connection: sqlite3.Connection, user: dict, document: dict
-) -> None:
+def _show_document_dialog(user: dict, document: dict) -> None:
     title = (
         f"{_label(DOC_TYPE_LABELS, document['document_type'], 'Документ')} "
         f"— № {document['document_number']}"
@@ -1832,10 +1830,14 @@ def _show_document_dialog(
         on_dismiss=_close_document_dialog,
     )
     def show_details() -> None:
-        _render_document_detail(connection, user, document)
-        if st.button("Закрыть", key="document-dialog-close"):
-            _close_document_dialog()
-            st.rerun()
+        dialog_connection = connect()
+        try:
+            _render_document_detail(dialog_connection, user, document)
+            if st.button("Закрыть", key="document-dialog-close"):
+                _close_document_dialog()
+                st.rerun()
+        finally:
+            dialog_connection.close()
 
     show_details()
 
@@ -2064,7 +2066,7 @@ def render_documents(connection: sqlite3.Connection, user: dict) -> None:
         None,
     )
     if selected_document is not None:
-        _show_document_dialog(connection, user, selected_document)
+        _show_document_dialog(user, selected_document)
 
 
 # --------------------------------------------------------------------------

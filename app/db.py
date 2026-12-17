@@ -573,29 +573,35 @@ def _split_statements(script: str) -> list[str]:
 
 
 class PostgresCursor:
-    """Cursor wrapper returning :class:`Row` objects from psycopg2 cursors."""
+    """Buffered result wrapper returning :class:`Row` objects."""
 
-    def __init__(self, cursor):
-        self._cursor = cursor
+    def __init__(self, keys, values, rowcount: int):
+        self._keys = list(keys)
+        self._values = list(values)
+        self._position = 0
+        self._rowcount = rowcount
 
     def _wrap(self, values):
-        if values is None:
-            return None
-        keys = [description[0] for description in self._cursor.description]
-        return Row(keys, values)
+        return None if values is None else Row(self._keys, values)
 
     def fetchone(self):
-        return self._wrap(self._cursor.fetchone())
+        if self._position >= len(self._values):
+            return None
+        values = self._values[self._position]
+        self._position += 1
+        return self._wrap(values)
 
     def fetchall(self):
-        return [self._wrap(values) for values in self._cursor.fetchall()]
+        values = self._values[self._position:]
+        self._position = len(self._values)
+        return [self._wrap(row) for row in values]
 
     def __iter__(self):
         return iter(self.fetchall())
 
     @property
     def rowcount(self):
-        return self._cursor.rowcount
+        return self._rowcount
 
 
 class PostgresConnection:
@@ -606,18 +612,30 @@ class PostgresConnection:
 
     def execute(self, sql: str, params: tuple = ()):
         cursor = self._raw.cursor()
-        cursor.execute(_translate_placeholders(sql), params)
-        return PostgresCursor(cursor)
+        try:
+            cursor.execute(_translate_placeholders(sql), params)
+            description = cursor.description
+            keys = [column[0] for column in description] if description else []
+            values = cursor.fetchall() if description else []
+            return PostgresCursor(keys, values, cursor.rowcount)
+        finally:
+            cursor.close()
 
     def executemany(self, sql: str, seq_of_params):
         cursor = self._raw.cursor()
-        cursor.executemany(_translate_placeholders(sql), seq_of_params)
-        return PostgresCursor(cursor)
+        try:
+            cursor.executemany(_translate_placeholders(sql), seq_of_params)
+            return PostgresCursor([], [], cursor.rowcount)
+        finally:
+            cursor.close()
 
     def executescript(self, script: str) -> None:
         cursor = self._raw.cursor()
-        for statement in _split_statements(script):
-            cursor.execute(statement)
+        try:
+            for statement in _split_statements(script):
+                cursor.execute(statement)
+        finally:
+            cursor.close()
 
     def commit(self) -> None:
         self._raw.commit()
