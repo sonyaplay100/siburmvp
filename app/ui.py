@@ -34,7 +34,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from app import auth, dispatch, profile, validation  # noqa: E402
-from app.db import connect  # noqa: E402
+from app.db import connect, ensure_schema  # noqa: E402
 
 # --------------------------------------------------------------------------
 # Design system
@@ -1753,6 +1753,7 @@ def main() -> None:
 
     connection = connect()
     try:
+        ensure_schema(connection)
         auth.provision(connection)
         profile.ensure_display_name_column(connection)
 

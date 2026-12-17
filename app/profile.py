@@ -18,16 +18,14 @@ from __future__ import annotations
 import sqlite3
 import sys
 
-from app.db import connect
+from app.db import connect, table_columns
 
 UNKNOWN_NAME = "Имя не указано"
 
 
 def ensure_display_name_column(connection: sqlite3.Connection) -> None:
     """Add the ``display_name`` column to ``users`` if it is missing."""
-    columns = [
-        row["name"] for row in connection.execute("PRAGMA table_info(users)")
-    ]
+    columns = table_columns(connection, "users")
     if "display_name" not in columns:
         with connection:
             connection.execute("ALTER TABLE users ADD COLUMN display_name TEXT")

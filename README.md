@@ -182,3 +182,48 @@ Findings in the workbook name the invoice amount field `invoice_amount_usd_demo`
 ## What is not in this step
 
 Shipment creation comes in a later step. The Russian Streamlit screens, document editing, the storage-cost dashboard, the validation engine, and the dispatch guard are all in place.
+
+## Database backends
+
+The application supports two backends through `app/db.py`:
+
+- **PostgreSQL** — used automatically when the `DATABASE_URL` environment variable is set (for example on Render). The `postgres://` scheme is normalised to `postgresql://`.
+- **SQLite** — used when `DATABASE_URL` is not set; the local file stays `data/app.db`, so development needs no configuration.
+
+The same SQL runs on both backends. A thin compatibility layer converts `?` placeholders to psycopg2 `%s`, gives result rows both `row["column"]` and `row[0]` access, and mirrors `execute`, `executemany`, `executescript`, `commit`, `rollback` and `with connection:`. All tables, validation rules, roles, permissions, document editing and the dispatch guard are unchanged.
+
+Schema creation is idempotent (`CREATE TABLE IF NOT EXISTS`) and never deletes or recreates records: on startup `app.db.ensure_schema()` only creates tables that are missing. Integer surrogate keys use `SERIAL` on PostgreSQL.
+
+## Local development (SQLite)
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python -m app.seed          # one-time: create and fill data/app.db
+streamlit run app/ui.py
+```
+
+With no `DATABASE_URL`, everything works exactly as before.
+
+## Deploy on Render (PostgreSQL)
+
+1. Create a **PostgreSQL** instance on Render and copy its **Internal Database URL**.
+2. Create a **Web Service** from this repository with:
+   - **Build command:** `pip install -r requirements.txt`
+   - **Start command:** `streamlit run app/ui.py --server.port $PORT --server.address 0.0.0.0 --server.headless true`
+3. Add an environment variable `DATABASE_URL` = the PostgreSQL URL from step 1. Keep it secret; the application never prints it.
+4. First run only: load the workbook into the empty PostgreSQL database. This is non-destructive — if the database already holds data, the import is skipped:
+
+   ```bash
+   python -m app.seed
+   ```
+
+   Run it from the Render Shell (or locally with `DATABASE_URL` exported). It creates the schema if needed and inserts the rows once. It never drops tables or deletes existing records.
+5. Open the service URL and sign in. Demo passwords are provisioned automatically (`<username>-demo`); rotate them with `python -m app.auth set-password <username>`.
+
+### Render notes
+
+- `.streamlit/config.toml` sets `server.headless = true` for containerised hosting.
+- `psycopg2-binary` is included in `requirements.txt` as the PostgreSQL driver.
+- Never commit `DATABASE_URL`; set it in the Render dashboard only.

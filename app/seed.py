@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from app.db import DB_PATH, EXCEL_PATH, connect, initialize
+from app.db import DB_PATH, EXCEL_PATH, connect, ensure_schema, using_postgres
 
 EXPECTED_COUNTS = {
     "products": 5,
@@ -642,11 +642,14 @@ def verify(connection: sqlite3.Connection) -> list[str]:
         if actual != expected:
             errors.append(f"{table} count is {actual}, expected {expected}")
 
-    foreign_key_errors = connection.execute("PRAGMA foreign_key_check").fetchall()
-    if foreign_key_errors:
-        errors.append(f"foreign key check failed: {foreign_key_errors}")
+    if using_postgres():
+        print("Foreign keys: enforced by PostgreSQL constraints")
     else:
-        print("Foreign keys: ok")
+        foreign_key_errors = connection.execute("PRAGMA foreign_key_check").fetchall()
+        if foreign_key_errors:
+            errors.append(f"foreign key check failed: {foreign_key_errors}")
+        else:
+            print("Foreign keys: ok")
 
     checks = [
         (
@@ -757,11 +760,20 @@ def verify(connection: sqlite3.Connection) -> list[str]:
 
 def rebuild_database() -> list[str]:
     before = file_fingerprint(EXCEL_PATH)
-    if DB_PATH.exists():
+    postgres = using_postgres()
+    # Only the local SQLite file is rebuilt. PostgreSQL is never dropped:
+    # the schema is created if missing and the import is skipped when the
+    # database already holds data, so nothing is ever deleted.
+    if not postgres and DB_PATH.exists():
         DB_PATH.unlink()
     connection = connect()
     try:
-        initialize(connection)
+        ensure_schema(connection)
+        if postgres:
+            existing = connection.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            if existing:
+                print("PostgreSQL already contains data; import skipped (no data changed).")
+                return []
         with connection:
             import_workbook(connection, before[0])
         errors = verify(connection)
@@ -778,7 +790,10 @@ def rebuild_database() -> list[str]:
 
 def main() -> int:
     print(f"Workbook: {EXCEL_PATH}")
-    print(f"Database: {DB_PATH}")
+    if using_postgres():
+        print("Database: PostgreSQL (DATABASE_URL)")
+    else:
+        print(f"Database: {DB_PATH}")
     errors = rebuild_database()
     if errors:
         print("IMPORT FAILED")

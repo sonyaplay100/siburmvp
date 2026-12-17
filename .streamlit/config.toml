@@ -5,5 +5,9 @@ backgroundColor = "#F5F7FA"
 secondaryBackgroundColor = "#FFFFFF"
 textColor = "#344054"
 
+[server]
+# Required for containerised hosting (Render): no browser, no CORS prompt.
+headless = true
+
 [browser]
 gatherUsageStats = false

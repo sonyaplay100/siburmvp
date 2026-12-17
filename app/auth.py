@@ -56,6 +56,7 @@ def default_password(username: str) -> str:
 
 def ensure_schema(connection: sqlite3.Connection) -> None:
     connection.execute(CREDENTIALS_SCHEMA)
+    connection.commit()
 
 
 def set_password(
