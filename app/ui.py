@@ -1383,8 +1383,14 @@ def _parse_value(raw: str, kind: str):
     return raw
 
 
-def _render_edit_form(connection: sqlite3.Connection, user: dict, document: dict) -> None:
-    form_key = f"edit-{document['document_id']}"
+def _render_edit_form(
+    connection: sqlite3.Connection,
+    user: dict,
+    document: dict,
+    *,
+    form_scope: str,
+) -> None:
+    form_key = f"edit-{form_scope}-{document['document_id']}"
     with st.form(form_key):
         inputs = {}
         for field, label, kind in EDITABLE_FIELDS:
@@ -1652,7 +1658,12 @@ def render_card(connection: sqlite3.Connection, user: dict) -> None:
         for document in owned:
             title = _label(DOC_TYPE_LABELS, document["document_type"], document["document_type"])
             with st.expander(f"{title} — {document['document_number']}"):
-                _render_edit_form(connection, user, document)
+                _render_edit_form(
+                    connection,
+                    user,
+                    document,
+                    form_scope=f"shipment-card-{shipment_id}",
+                )
     else:
         st.caption("Нет актуальных документов, доступных для редактирования вашей ролью.")
 
@@ -1770,7 +1781,13 @@ def _sort_documents(
     return sorted(documents, key=sort_keys[sort_by], reverse=descending)
 
 
-def _render_document_detail(connection: sqlite3.Connection, user: dict, document: dict) -> None:
+def _render_document_detail(
+    connection: sqlite3.Connection,
+    user: dict,
+    document: dict,
+    *,
+    form_scope: str,
+) -> None:
     check_label, check_tone = _shipment_document_check(
         document, document["document_findings"], document["validation_status"]
     )
@@ -1862,7 +1879,9 @@ def _render_document_detail(connection: sqlite3.Connection, user: dict, document
     if document["owner_role"] == user["role"] and document["editable"] == 1:
         st.markdown("**Редактирование**")
         with st.expander("Изменить документ"):
-            _render_edit_form(connection, user, document)
+            _render_edit_form(
+                connection, user, document, form_scope=form_scope
+            )
     else:
         st.caption("Документ доступен только для чтения для вашей роли.")
 
@@ -1903,7 +1922,12 @@ def _render_active_record_dialog(username: str) -> None:
                     f"{_label(DOC_TYPE_LABELS, document['document_type'], 'Документ')} "
                     f"— № {document['document_number']}"
                 )
-                _render_document_detail(connection, user, document)
+                _render_document_detail(
+                    connection,
+                    user,
+                    document,
+                    form_scope=f"record-dialog-{record_type}-{record_id}",
+                )
         elif record_type == "finding":
             finding = connection.execute(
                 """
@@ -1940,7 +1964,12 @@ def _render_active_record_dialog(username: str) -> None:
                     None,
                 )
                 if document is not None:
-                    _render_document_detail(connection, user, document)
+                    _render_document_detail(
+                        connection,
+                        user,
+                        document,
+                        form_scope=f"record-dialog-{record_type}-{record_id}",
+                    )
                 else:
                     st.info(
                         "Документ отсутствует. Создание новых документов "
