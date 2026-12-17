@@ -1,13 +1,13 @@
 """Russian-language Streamlit application for the SIBUR pre-dispatch check.
 
 Sections: Рабочий стол, Реестр отправок, Документы, Проверка документов,
-Подтверждение отправки, Аналитика и отчёты, Профиль.
+Задачи, Подтверждение отправки, Аналитика и отчёты, Профиль.
 
 The visual design is a premium enterprise SaaS style (dark navy sidebar, white
 canvas, light grey sections, restrained blue accent). Authentication,
-permissions, the validation engine, dispatch protection and the database are
-reused unchanged. The only database change is the additive ``display_name``
-column handled by ``app.profile``.
+permissions, the validation engine and dispatch protection are reused
+unchanged. Additive database changes include the task-history table and the
+``display_name`` column handled by ``app.profile``.
 
 Run with:
 
@@ -32,7 +32,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from app import auth, dispatch, profile, validation  # noqa: E402
+from app import auth, dispatch, profile, tasks, validation  # noqa: E402
 from app.db import connect, ensure_schema  # noqa: E402
 
 # --------------------------------------------------------------------------
@@ -53,7 +53,11 @@ _CSS = """
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
                  "Helvetica Neue", Arial, sans-serif;
   }
-  .block-container { padding-top: 2.2rem; max-width: 1180px; }
+  .block-container { padding: 1.15rem 2rem 2rem; max-width: 1500px; }
+  h1, .stMarkdown h1 { font-size: 1.7rem !important; line-height: 1.25; margin: 0 0 .35rem; }
+  h2, .stMarkdown h2 { font-size: 1.35rem !important; line-height: 1.3; }
+  h3, .stMarkdown h3 { font-size: 1.08rem !important; line-height: 1.35; }
+  [data-testid="stSubheader"] { margin-top: 1.2rem; }
 
   /* Headings stay dark on the light canvas. `!important` beats the emotion
      class colour Streamlit applies to headings (the white-on-white cause). */
@@ -71,7 +75,7 @@ _CSS = """
   [data-testid="stHeadingWithActionElements"] h4 {
     color: var(--heading) !important; letter-spacing: -0.01em;
   }
-  .page-sub { color: var(--muted); margin-top: -0.55rem; margin-bottom: 1.1rem; }
+  .page-sub { color: var(--muted); margin: 0 0 .85rem; font-size: 13px; }
   .muted { color: var(--muted); font-size: 13px; }
 
   /* Body copy */
@@ -92,8 +96,8 @@ _CSS = """
   section[data-testid="stSidebar"] h1, section[data-testid="stSidebar"] h2,
   section[data-testid="stSidebar"] h3 { color: #FFFFFF !important; }
   section[data-testid="stSidebar"] hr { border-color: rgba(255,255,255,0.12); }
-  .brand { padding: 4px 2px 10px; }
-  .brand-title { font-size: 24px; font-weight: 800; color: #FFFFFF; letter-spacing: 0.02em; }
+  .brand { padding: 2px 2px 8px; }
+  .brand-title { font-size: 21px; font-weight: 750; color: #FFFFFF; letter-spacing: 0.02em; }
   .brand-sub { font-size: 12.5px; color: #9FB0C4; margin-top: 2px; letter-spacing: 0.06em;
                text-transform: uppercase; }
   .user-name { font-size: 14.5px; font-weight: 600; color: #FFFFFF; }
@@ -101,8 +105,8 @@ _CSS = """
 
   section[data-testid="stSidebar"] div[role="radiogroup"] { gap: 3px; }
   section[data-testid="stSidebar"] label[data-baseweb="radio"] {
-    padding: 9px 12px; border-radius: 8px; margin: 1px 0; cursor: pointer;
-    color: #C7D2DF; font-size: 14.5px; transition: background 0.15s ease; }
+    padding: 7px 10px; border-radius: 7px; margin: 1px 0; cursor: pointer;
+    color: #C7D2DF; font-size: 13.5px; transition: background 0.15s ease; }
   section[data-testid="stSidebar"] label[data-baseweb="radio"]:hover { background: rgba(255,255,255,0.06); }
   section[data-testid="stSidebar"] label[data-baseweb="radio"]:has(input:checked) {
     background: rgba(40,120,199,0.22); box-shadow: inset 3px 0 0 var(--accent);
@@ -113,65 +117,71 @@ _CSS = """
     color: #FFFFFF; border-radius: 8px; font-weight: 600; }
   section[data-testid="stSidebar"] .stButton > button:hover {
     background: rgba(255,255,255,0.10); border-color: rgba(255,255,255,0.5); }
+  .sidebar-task-indicator { display:flex; align-items:center; gap:8px;
+    margin:10px 0 2px; padding:6px 9px; border-radius:6px;
+    background:rgba(255,255,255,0.055); color:#C7D2DF; font-size:12px; }
+  .sidebar-task-dot { width:7px; height:7px; flex:0 0 auto; border-radius:50%;
+    background:#76C69A; }
+  .sidebar-task-count { color:#FFFFFF; font-weight:700; }
 
   /* ---------- Buttons ---------- */
-  .stButton > button { border-radius: 8px; border: 1px solid #D8DEE6;
-    font-weight: 600; color: var(--navy); background: #FFFFFF; }
+  .stButton > button { min-height: 2.25rem; border-radius: 7px; border: 1px solid #D8DEE6;
+    font-weight: 600; font-size: 13px; color: var(--navy); background: #FFFFFF;
+    white-space: normal; line-height: 1.25; }
   .stButton > button:hover { border-color: var(--accent); color: var(--accent); }
   .stButton > button[kind="primary"] { background: var(--accent);
     border-color: var(--accent); color: #FFFFFF; }
   .stButton > button[kind="primary"]:hover { background: #1F66AC; border-color: #1F66AC; color: #FFFFFF; }
 
   /* ---------- KPI cards ---------- */
-  .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin: 6px 0 22px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 4px 0 16px; }
   .kpi { background: #FFFFFF; border: 1px solid var(--border);
-         border-radius: 12px; padding: 18px 20px; border-top: 3px solid var(--border);
-         box-shadow: 0 1px 2px rgba(16,24,40,0.04); }
-  .kpi.kpi-accent { border-top-color: var(--accent); }
-  .kpi.kpi-ready { border-top-color: var(--green); }
-  .kpi.kpi-blocked { border-top-color: var(--red); }
-  .kpi .kpi-label { color: var(--label); font-size: 12px; font-weight: 700;
-                    text-transform: uppercase; letter-spacing: 0.05em; }
-  .kpi .kpi-value { color: var(--navy); font-size: 30px; font-weight: 700; margin-top: 6px; }
+         border-radius: 9px; padding: 12px 15px; border-left: 3px solid var(--border); }
+  .kpi.kpi-accent { border-left-color: var(--accent); }
+  .kpi.kpi-ready { border-left-color: var(--green); }
+  .kpi.kpi-blocked { border-left-color: var(--red); }
+  .kpi .kpi-label { color: var(--label); font-size: 11px; font-weight: 650;
+                    text-transform: uppercase; letter-spacing: 0.035em; }
+  .kpi .kpi-value { color: var(--navy); font-size: 24px; font-weight: 700; margin-top: 3px; }
 
   /* ---------- Panels / cards ---------- */
   .panel { background: #FFFFFF; border: 1px solid var(--border);
-           border-radius: 12px; padding: 20px 22px; margin-bottom: 18px; }
-  .panel-title { font-size: 15px; font-weight: 700; color: var(--navy); margin-bottom: 14px; }
+           border-radius: 9px; padding: 14px 16px; margin-bottom: 12px; }
+  .panel-title { font-size: 14px; font-weight: 700; color: var(--navy); margin-bottom: 10px; }
   .info-card { background: #FFFFFF; border: 1px solid var(--border);
-               border-radius: 12px; padding: 20px 22px; margin-bottom: 18px; }
-  .info-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 24px; }
+               border-radius: 9px; padding: 14px 16px; margin-bottom: 12px; }
+  .info-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 18px; }
   .info-grid .k { color: var(--muted); font-size: 12.5px; }
   .info-grid .v { color: var(--text); font-size: 15px; font-weight: 600; margin-top: 2px; }
 
   /* ---------- Shipment details ---------- */
-  .shipment-header { background:#FFFFFF; border:1px solid var(--border); border-radius:12px;
-                     padding:22px 24px; margin:4px 0 18px; }
+  .shipment-header { background:#FFFFFF; border:1px solid var(--border); border-radius:9px;
+                     padding:16px 18px; margin:2px 0 12px; }
   .shipment-header-top { display:flex; align-items:flex-start; justify-content:space-between;
                          gap:16px; flex-wrap:wrap; }
-  .shipment-header h1 { margin:0; color:var(--navy); font-size:27px; }
-  .shipment-header-sub { color:var(--muted); margin-top:8px; font-size:14px; }
+  .shipment-header h1 { margin:0; color:var(--navy); font-size:22px; }
+  .shipment-header-sub { color:var(--muted); margin-top:5px; font-size:13px; }
   .shipment-kpi-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr));
-                       gap:12px; margin:0 0 24px; }
+                       gap:9px; margin:0 0 14px; }
   .shipment-kpi { background:#FFFFFF; border:1px solid var(--border); border-radius:10px;
-                  padding:14px 16px; min-width:0; }
+                  padding:11px 13px; min-width:0; }
   .shipment-kpi-label { color:var(--muted); font-size:11px; font-weight:700;
                         letter-spacing:.045em; text-transform:uppercase; }
-  .shipment-kpi-value { color:var(--navy); font-size:20px; font-weight:700;
+  .shipment-kpi-value { color:var(--navy); font-size:17px; font-weight:700;
                         margin-top:5px; overflow-wrap:anywhere; }
   .shipment-kpi-ready .shipment-kpi-value { color:var(--green); }
   .shipment-kpi-blocked .shipment-kpi-value { color:var(--red); }
   .shipment-kpi-amber .shipment-kpi-value { color:var(--amber); }
   .shipment-info-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
                         gap:0 28px; background:#FFFFFF; border:1px solid var(--border);
-                        border-radius:12px; padding:8px 22px; margin-bottom:22px; }
-  .shipment-info-item { padding:13px 0; border-bottom:1px solid #EEF1F4; min-width:0; }
+                        border-radius:9px; padding:4px 16px; margin-bottom:14px; }
+  .shipment-info-item { padding:9px 0; border-bottom:1px solid #EEF1F4; min-width:0; }
   .shipment-info-item:nth-last-child(-n+2) { border-bottom:0; }
   .shipment-info-label { color:var(--muted); font-size:12px; }
   .shipment-info-value { color:var(--text); font-size:14px; font-weight:600;
                          margin-top:3px; overflow-wrap:anywhere; }
-  .shipment-finding { background:#FFFFFF; border:1px solid var(--border); border-left:4px solid var(--red);
-                      border-radius:10px; padding:15px 17px; margin:10px 0; }
+  .shipment-finding { background:#FFFFFF; border:1px solid var(--border); border-left:3px solid var(--red);
+                      border-radius:8px; padding:11px 13px; margin:7px 0; }
   .shipment-finding-head { display:flex; align-items:center; justify-content:space-between;
                            gap:12px; flex-wrap:wrap; }
   .shipment-finding-title { color:var(--navy); font-size:15px; font-weight:700; }
@@ -184,8 +194,11 @@ _CSS = """
                        background:#FBE7E7; color:#B93A3A; font-size:11px; font-weight:700; }
   .shipment-severity-warning { background:#FCF3DF; color:var(--amber); }
   @media (max-width:760px) {
+    .block-container { padding: .8rem 1rem 1.5rem; }
+    .kpi-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
     .shipment-kpi-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
     .shipment-info-grid { grid-template-columns:1fr; }
+    .info-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
     .shipment-info-item:nth-last-child(2) { border-bottom:1px solid #EEF1F4; }
     .shipment-info-item:last-child { border-bottom:0; }
   }
@@ -216,16 +229,12 @@ _CSS = """
   .badge-none { background: #EEF1F4; color: #5B6672; }
   .badge-amber { background: #FCF3DF; color: var(--amber); }
 
-  /* ---------- Readiness donut (pure CSS, always renders) ---------- */
-  .chart-row { display: flex; align-items: center; gap: 30px; flex-wrap: wrap; }
-  .donut { width: 180px; height: 180px; border-radius: 50%; position: relative; flex: 0 0 auto; }
-  .donut::after { content: ""; position: absolute; inset: 36px; background: #FFFFFF; border-radius: 50%; }
-  .donut-center { position: absolute; inset: 0; display: flex; flex-direction: column;
-                  align-items: center; justify-content: center; z-index: 2; }
-  .donut-center .dc-value { font-size: 26px; font-weight: 800; color: var(--navy); line-height: 1.1; }
-  .donut-center .dc-label { font-size: 11px; color: var(--muted); text-transform: uppercase;
-                            letter-spacing: 0.05em; margin-top: 2px; }
-  .legend { display: flex; flex-direction: column; gap: 12px; min-width: 230px; }
+  /* ---------- Readiness summary ---------- */
+  .readiness-bar { display:flex; width:100%; height:9px; overflow:hidden;
+                   background:#EEF1F4; border-radius:99px; margin:4px 0 12px; }
+  .readiness-ready { background:#1E7A4D; height:100%; }
+  .readiness-blocked { background:#B93A3A; height:100%; }
+  .legend { display: flex; flex-direction: column; gap: 7px; }
   .legend-row { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--text); }
   .legend-dot { width: 12px; height: 12px; border-radius: 3px; flex: 0 0 auto; }
   .legend-value { margin-left: auto; font-weight: 700; color: var(--navy); }
@@ -239,6 +248,41 @@ _CSS = """
                  font-size: 12px; font-weight: 600; background: #FBE7E7; color: #B93A3A; }
   .task-meta { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
   .task-count { color: #B93A3A; font-size: 13px; font-weight: 700; white-space: nowrap; }
+  .dashboard-section-gap { height:10px; }
+  div[class*="st-key-dashboard-quick-actions"] .stButton > button {
+    min-height:1.9rem; padding:.35rem .55rem; font-size:12px;
+  }
+  div[class*="st-key-dashboard-task-"] .stButton > button {
+    min-height:1.9rem; padding:.35rem .55rem; font-size:12px;
+  }
+  .dashboard-task-title { color:var(--navy); font-size:14px; font-weight:700;
+    line-height:1.3; overflow-wrap:anywhere; }
+  .dashboard-task-status { display:inline-block; margin-left:7px; padding:2px 8px;
+    border-radius:999px; background:#EAF1FA; color:#2266A8;
+    font-size:11px; font-weight:700; vertical-align:1px; }
+  .dashboard-task-meta { margin-top:3px; color:var(--muted); font-size:11.5px;
+    line-height:1.4; overflow-wrap:anywhere; }
+  .dashboard-task-problem { margin-top:4px; color:var(--text); font-size:12px;
+    line-height:1.4; display:-webkit-box; -webkit-line-clamp:2;
+    -webkit-box-orient:vertical; overflow:hidden; }
+  div[class*="st-key-dashboard-task-"] [data-testid="stVerticalBlockBorderWrapper"] > div {
+    padding:.45rem .65rem !important;
+  }
+  .dashboard-activity { width:100%; overflow:hidden; border:1px solid var(--border);
+    border-radius:8px; background:#FFFFFF; }
+  .dashboard-activity table { width:100%; table-layout:fixed; border-collapse:collapse;
+    font-size:11.5px; }
+  .dashboard-activity th { background:#F5F7FA; color:var(--muted); font-weight:700;
+    text-align:left; padding:7px 6px; border-bottom:1px solid var(--border); }
+  .dashboard-activity td { color:var(--text); padding:7px 6px;
+    border-bottom:1px solid #EEF1F4; vertical-align:top; overflow-wrap:anywhere; }
+  .dashboard-activity tr:last-child td { border-bottom:0; }
+  .dashboard-activity th:nth-child(1), .dashboard-activity td:nth-child(1) { width:25%; }
+  .dashboard-activity th:nth-child(2), .dashboard-activity td:nth-child(2) { width:23%; }
+  .dashboard-activity th:nth-child(3), .dashboard-activity td:nth-child(3) { width:17%; }
+  .dashboard-activity th:nth-child(4), .dashboard-activity td:nth-child(4) { width:35%; }
+  .dashboard-activity th:first-child, .dashboard-activity td:first-child {
+    white-space:nowrap; font-variant-numeric:tabular-nums; }
 
   .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
   table.findings { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -264,8 +308,8 @@ _CSS = """
   .reg-summary { color: var(--muted); font-size: 13px; margin: 4px 0 12px; }
 
   /* ---------- Empty state ---------- */
-  .empty-state { background: #FFFFFF; border: 1px dashed var(--border); border-radius: 12px;
-                 padding: 26px; text-align: center; color: var(--muted); font-size: 14px; }
+  .empty-state { background: #FFFFFF; border: 1px dashed var(--border); border-radius: 9px;
+                 padding: 18px; text-align: center; color: var(--muted); font-size: 13px; }
 
   /* ---------- Inputs ---------- */
   input, textarea, [data-baseweb="input"], [data-baseweb="base-input"],
@@ -282,8 +326,11 @@ _CSS = """
   [role="option"]:hover, [aria-selected="true"][role="option"] { background: #F0F5FB !important; }
 
   /* ---------- Tables ---------- */
-  [data-testid="stDataFrame"], [data-testid="stTable"] { background: #FFFFFF; border-radius: 10px; }
+  [data-testid="stDataFrame"], [data-testid="stTable"] { background: #FFFFFF; border-radius: 8px; }
   [data-testid="stDataFrame"] * { color: var(--text); }
+  [data-testid="stVerticalBlockBorderWrapper"] { border-radius: 8px !important; }
+  [data-testid="stVerticalBlockBorderWrapper"] > div { padding: .8rem 1rem !important; }
+  [data-testid="stDataFrame"] { margin: .25rem 0 .75rem; }
 
   /* ---------- Tabs / expanders / alerts ---------- */
   [data-testid="stTabs"] button { color: var(--text); }
@@ -373,20 +420,17 @@ def _registry_status_style(value: str) -> str:
     Green for ``Готова`` and red for ``Заблокирована`` so the two states stay
     visually distinct inside the native data grid (no DOM/CSS hacks required).
     """
-    if value == "Готова":
+    if value in {"Готова", "Готово"}:
         return "background-color:#E6F4EC;color:#1E7A4D;font-weight:700;"
-    if value == "Заблокирована":
+    if value in {"Заблокирована", "Заблокировано"}:
         return "background-color:#FBE7E7;color:#B93A3A;font-weight:700;"
+    if value == "Предупреждение":
+        return "background-color:#FCF3DF;color:#9A6B00;font-weight:700;"
     return ""
 
 
 def _readiness_chart(ready: int, blocked: int) -> None:
-    """Ready vs Blocked donut from real counts, rendered with pure CSS.
-
-    A CSS ``conic-gradient`` always renders (no Vega/Altair component that can
-    fail and leave an empty or raw-SVG artifact) and shows a readable centre
-    value plus a legend with real numbers.
-    """
+    """Compact ready/blocked summary using the actual shipment totals."""
     total = ready + blocked
     if total == 0:
         st.markdown(
@@ -396,23 +440,15 @@ def _readiness_chart(ready: int, blocked: int) -> None:
         return
     ready_pct = round(ready / total * 100)
     blocked_pct = 100 - ready_pct
-    ready_deg = ready_pct * 3.6
-    gradient = (
-        f"conic-gradient(#1E7A4D 0deg {ready_deg:.2f}deg, "
-        f"#B93A3A {ready_deg:.2f}deg 360deg)"
-    )
     st.markdown(
         f"""
         <div class="panel">
-          <div class="panel-title">Готовность отправок</div>
-          <div class="chart-row">
-            <div class="donut" style="background:{gradient};">
-              <div class="donut-center">
-                <div class="dc-value">{ready_pct}%</div>
-                <div class="dc-label">готовы</div>
-              </div>
-            </div>
-            <div class="legend">
+          <div class="panel-title">Готовность отправок · {ready_pct}% готовы</div>
+          <div class="readiness-bar" aria-label="Распределение статусов отправок">
+            <span class="readiness-ready" style="width:{ready_pct}%;"></span>
+            <span class="readiness-blocked" style="width:{blocked_pct}%;"></span>
+          </div>
+          <div class="legend">
               <div class="legend-row">
                 <span class="legend-dot" style="background:#1E7A4D;"></span>
                 Готовы к отправке
@@ -427,7 +463,6 @@ def _readiness_chart(ready: int, blocked: int) -> None:
                 Всего отправок
                 <span class="legend-value">{total}</span>
               </div>
-            </div>
           </div>
         </div>
         """,
@@ -536,16 +571,17 @@ EDITABLE_FIELDS = [
 
 SCREEN_LABELS = {
     "home": "Рабочий стол", "registry": "Реестр отправок", "documents": "Документы",
-    "validation": "Проверка документов", "dispatch": "Подтверждение отправки",
+    "validation": "Проверка документов", "tasks": "Задачи",
+    "dispatch": "Подтверждение отправки",
     "analytics": "Аналитика и отчёты", "profile": "Профиль",
 }
 
 ROLE_NAV = {
-    "sales_manager": ["home", "registry", "documents", "validation", "profile"],
-    "plant_laboratory": ["home", "registry", "documents", "validation", "profile"],
-    "logistics_coordinator": ["home", "registry", "documents", "validation", "dispatch", "analytics", "profile"],
-    "customs_broker": ["home", "registry", "documents", "validation", "profile"],
-    "head_of_rail_logistics": ["home", "registry", "documents", "validation", "analytics", "profile"],
+    "sales_manager": ["home", "registry", "documents", "validation", "tasks", "profile"],
+    "plant_laboratory": ["home", "registry", "documents", "validation", "tasks", "profile"],
+    "logistics_coordinator": ["home", "registry", "documents", "validation", "tasks", "dispatch", "analytics", "profile"],
+    "customs_broker": ["home", "registry", "documents", "validation", "tasks", "profile"],
+    "head_of_rail_logistics": ["home", "registry", "documents", "validation", "tasks", "analytics", "profile"],
 }
 
 
@@ -559,6 +595,17 @@ def _open_card(shipment_id: str) -> None:
     st.session_state.selected_shipment = shipment_id
     st.session_state.screen = "card"
     st.rerun()
+
+
+def _open_record_dialog(record_type: str, record_id: str | int) -> None:
+    st.session_state.active_record_dialog = {
+        "type": record_type,
+        "id": record_id,
+    }
+
+
+def _close_record_dialog() -> None:
+    st.session_state.pop("active_record_dialog", None)
 
 
 # --------------------------------------------------------------------------
@@ -588,6 +635,7 @@ def render_login(connection: sqlite3.Connection) -> None:
                     st.session_state.screen = None
                     st.session_state.pop("selected_shipment", None)
                     st.session_state.pop("nav_radio", None)
+                    st.session_state.pop("active_record_dialog", None)
                     st.rerun()
 
 
@@ -606,7 +654,7 @@ def _on_nav_change() -> None:
         st.session_state.screen = allowed[labels.index(value)]
 
 
-def _sidebar(user: dict) -> None:
+def _sidebar(connection: sqlite3.Connection, user: dict) -> None:
     with st.sidebar:
         st.markdown(
             '<div class="brand"><div class="brand-title">SIBUR</div>'
@@ -624,6 +672,24 @@ def _sidebar(user: dict) -> None:
             on_change=_on_nav_change, label_visibility="collapsed",
         )
 
+        task_count = tasks.open_task_count(
+            connection,
+            None if user["role"] == "head_of_rail_logistics" else user["role"],
+        )
+        if task_count:
+            count_label = (
+                "Открытых задач в системе"
+                if user["role"] == "head_of_rail_logistics"
+                else "Открытых задач вашей роли"
+            )
+            st.markdown(
+                '<div class="sidebar-task-indicator" role="status">'
+                '<span class="sidebar-task-dot" aria-hidden="true"></span>'
+                f'<span>{count_label}: <span class="sidebar-task-count">{task_count}</span></span>'
+                "</div>",
+                unsafe_allow_html=True,
+            )
+
         st.divider()
         st.markdown(
             f'<div class="user-block"><div class="user-name">{profile.display_name(user)}</div>'
@@ -632,7 +698,10 @@ def _sidebar(user: dict) -> None:
         )
         st.write("")
         if st.button("Выйти", width="stretch"):
-            for key in ("user", "screen", "selected_shipment", "flash", "nav_radio"):
+            for key in (
+                "user", "screen", "selected_shipment", "flash", "nav_radio",
+                "active_record_dialog",
+            ):
                 st.session_state.pop(key, None)
             st.rerun()
 
@@ -721,25 +790,36 @@ def _recent_events(connection: sqlite3.Connection, limit: int = 10) -> list[dict
     return events[:limit]
 
 
-def _blocked_findings(connection: sqlite3.Connection, role: str | None = None) -> list[dict]:
-    """Blocking findings, optionally scoped to the documents a role owns."""
-    sql = """
-        SELECT f.shipment_id, s.buyer, s.route_id, s.container_number,
-               f.document_id, d.document_type, f.rule_id, f.field_name,
-               f.expected_value, f.actual_value, f.description,
-               f.responsible_role
-        FROM findings f
-        JOIN shipments s ON s.shipment_id = f.shipment_id
-        LEFT JOIN documents d ON d.document_id = f.document_id
-        LEFT JOIN document_types dt ON dt.document_type = d.document_type
-        WHERE f.severity = 'Block'
-    """
-    params: tuple = ()
-    if role is not None:
-        sql += " AND dt.owner_role = ?"
-        params = (role,)
-    sql += " ORDER BY f.shipment_id, f.rule_id, f.id"
-    return _rows(connection, sql, params)
+def _format_activity_timestamp(value: object) -> str:
+    if value is None or not str(value).strip():
+        return "—"
+    text = str(value).strip()
+    try:
+        timestamp = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+    if timestamp.tzinfo is not None:
+        timestamp = timestamp.astimezone()
+    return timestamp.strftime("%d.%m.%Y, %H:%M")
+
+
+def _activity_table(events: list[dict]) -> str:
+    rows = []
+    for event in events:
+        rows.append(
+            "<tr>"
+            f'<td>{html.escape(_format_activity_timestamp(event["at"]))}</td>'
+            f'<td>{html.escape(str(event["kind"]))}</td>'
+            f'<td>{html.escape(str(event["shipment"]))}</td>'
+            f'<td>{html.escape(str(event["description"]))}</td>'
+            "</tr>"
+        )
+    return (
+        '<div class="dashboard-activity"><table>'
+        "<thead><tr><th>Время</th><th>Событие</th>"
+        "<th>Отправка</th><th>Описание</th></tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody></table></div>"
+    )
 
 
 # Human-facing units for numeric finding values.
@@ -791,95 +871,72 @@ def _format_finding_value(field_name: str | None, value: object) -> str:
     return f"{formatted} {unit}" if unit else formatted
 
 
-def _plural_ru(count: int, forms: tuple[str, str, str]) -> str:
-    """Pick the correct Russian plural form for a count."""
-    remainder = abs(count) % 100
-    if 11 <= remainder <= 14:
-        return forms[2]
-    remainder %= 10
-    if remainder == 1:
-        return forms[0]
-    if 2 <= remainder <= 4:
-        return forms[1]
-    return forms[2]
-
-
-def _findings_table(rows: list[dict]) -> str:
-    """One compact row per finding with Russian labels and no repeated captions."""
-    head = (
-        "<thead><tr>"
-        "<th>Код</th><th>Проверка</th><th>Документ</th>"
-        "<th>Поле</th><th>Ожидается</th><th>Фактическое значение</th>"
-        "</tr></thead>"
-    )
-    body = []
-    for item in rows:
-        check = _label(RULE_LABELS, item["rule_id"], item["description"])
-        doc = _label(DOC_TYPE_LABELS, item["document_type"], item["document_type"] or "—")
-        field = _label(FIELD_LABELS, item["field_name"], item["field_name"] or "—")
-        expected = _format_finding_value(item["field_name"], item["expected_value"])
-        actual = _format_finding_value(item["field_name"], item["actual_value"])
-        body.append(
-            "<tr>"
-            f'<td class="rule">{html.escape(str(item["rule_id"]))}</td>'
-            f"<td>{html.escape(check)}</td>"
-            f"<td>{html.escape(doc)}</td>"
-            f"<td>{html.escape(field)}</td>"
-            f'<td class="exp">{html.escape(expected)}</td>'
-            f'<td class="act">{html.escape(actual)}</td>'
-            "</tr>"
-        )
-    return (
-        '<div class="table-wrap"><table class="findings">'
-        f"{head}<tbody>{''.join(body)}</tbody></table></div>"
-    )
-
-
 def _render_task_cards(connection, role: str | None, empty_text: str) -> None:
-    """Blocked shipments as compact, scannable cards with a findings table."""
-    rows = _blocked_findings(connection, role)
+    """Render a compact dashboard summary of unresolved tasks."""
+    sql = """
+        SELECT t.task_id, t.shipment_id, s.container_number, t.document_type,
+               t.rule_id, t.field_name, t.description, t.responsible_role,
+               t.status
+        FROM tasks t
+        JOIN shipments s ON s.shipment_id = t.shipment_id
+        WHERE t.status = 'open'
+    """
+    params: tuple = ()
+    if role is not None:
+        sql += " AND t.responsible_role = ?"
+        params = (role,)
+    sql += " ORDER BY t.created_at DESC, t.task_id DESC LIMIT 7"
+    rows = _rows(connection, sql, params)
     if not rows:
         st.markdown(f'<div class="empty-state">{empty_text}</div>', unsafe_allow_html=True)
         return
 
-    groups: dict[str, list[dict]] = {}
-    for row in rows:
-        groups.setdefault(row["shipment_id"], []).append(row)
-
-    for shipment_id, items in groups.items():
-        head = items[0]
-        meta_parts = [head["buyer"]] if head["buyer"] else []
-        if head["route_id"]:
-            meta_parts.append(f'маршрут {head["route_id"]}')
-        if head["container_number"]:
-            meta_parts.append(f'контейнер {head["container_number"]}')
-        count = len(items)
-        with st.container(border=True):
-            st.markdown(
-                '<div class="task-head">'
-                "<div>"
-                f'<div class="task-title">{html.escape(shipment_id)}'
-                '<span class="task-status">Заблокирована</span></div>'
-                f'<div class="task-meta">{html.escape(" · ".join(meta_parts))}</div>'
-                "</div>"
-                f'<div class="task-count">{count} '
-                f'{_plural_ru(count, ("несоответствие", "несоответствия", "несоответствий"))}</div>'
-                "</div>",
-                unsafe_allow_html=True,
+    task_rows = rows[:6]
+    for task in task_rows:
+        document_type = _label(
+            DOC_TYPE_LABELS,
+            task["document_type"],
+            task["document_type"] or "Не указан",
+        )
+        responsible_role = _label(
+            ROLE_LABELS, task["responsible_role"], "Не назначена"
+        )
+        problem = _label(RULE_LABELS, task["rule_id"], task["description"])
+        if task["field_name"]:
+            problem += " · " + _label(
+                FIELD_LABELS, task["field_name"], task["field_name"]
             )
-            st.markdown(_findings_table(items), unsafe_allow_html=True)
-            with st.container(
-                key=f"task_actions_{role or 'all'}_{shipment_id}",
-                horizontal=True, gap="small",
-            ):
-                if st.button(shipment_id, key=f"id-{role or 'all'}-{shipment_id}"):
-                    _open_card(shipment_id)
+        with st.container(border=True, key=f"dashboard-task-{task['task_id']}"):
+            details_col, action_col = st.columns(
+                [4, 1.35], vertical_alignment="center"
+            )
+            with details_col:
+                st.markdown(
+                    '<div class="dashboard-task-title">'
+                    f'{html.escape(str(task["shipment_id"]))}'
+                    f'<span class="dashboard-task-status">'
+                    f'{html.escape(TASK_STATUS_LABELS[task["status"]])}'
+                    "</span></div>"
+                    '<div class="dashboard-task-meta">'
+                    f'Контейнер: {html.escape(str(task["container_number"] or "—"))}'
+                    f' · {html.escape(document_type)}'
+                    f' · {html.escape(responsible_role)}'
+                    "</div>"
+                    f'<div class="dashboard-task-problem">{html.escape(problem)}</div>',
+                    unsafe_allow_html=True,
+                )
+            with action_col:
                 if st.button(
-                    "Открыть карточку отправки",
-                    key=f"open-{role or 'all'}-{shipment_id}",
-                    type="primary",
+                    "Открыть отправку",
+                    key=f"dashboard-open-shipment-{task['task_id']}",
+                    width="stretch",
                 ):
-                    _open_card(shipment_id)
+                    _open_card(task["shipment_id"])
+
+    if len(rows) > len(task_rows):
+        st.caption(
+            "Показаны последние 6 открытых задач. Остальные доступны в разделе «Задачи»."
+        )
 
 
 # --------------------------------------------------------------------------
@@ -887,7 +944,6 @@ def _render_task_cards(connection, role: str | None, empty_text: str) -> None:
 # --------------------------------------------------------------------------
 
 def _quick_actions(connection, user) -> None:
-    st.subheader("Быстрые действия")
     role = user["role"]
     allowed = ROLE_NAV[role]
     actions: list[tuple[str, str]] = []
@@ -897,16 +953,22 @@ def _quick_actions(connection, user) -> None:
         actions.append(("Перейти к документам", "documents"))
     if "validation" in allowed:
         actions.append(("Открыть проверку документов", "validation"))
+    if "tasks" in allowed:
+        actions.append(("Открыть задачи", "tasks"))
     if "dispatch" in allowed:
         actions.append(("Подтверждение отправки", "dispatch"))
     if "analytics" in allowed:
         actions.append(("Аналитика и отчёты", "analytics"))
 
-    columns = st.columns(len(actions))
-    for column, (label, screen) in zip(columns, actions):
-        if column.button(label, key=f"quick-{screen}", width="stretch"):
-            st.session_state.screen = screen
-            st.rerun()
+    with st.container(border=True, key="dashboard-quick-actions"):
+        for offset in range(0, len(actions), 2):
+            columns = st.columns(2)
+            for column, (label, screen) in zip(columns, actions[offset:offset + 2]):
+                if column.button(
+                    label, key=f"quick-{screen}", width="stretch"
+                ):
+                    st.session_state.screen = screen
+                    st.rerun()
 
 
 def render_home(connection: sqlite3.Connection, user: dict) -> None:
@@ -928,57 +990,54 @@ def render_home(connection: sqlite3.Connection, user: dict) -> None:
         ]
     )
 
-    _readiness_chart(counts["ready"], counts["blocked"])
+    overview_col, actions_col = st.columns([1.4, 1])
+    with overview_col:
+        _readiness_chart(counts["ready"], counts["blocked"])
+    with actions_col:
+        st.subheader("Быстрые действия")
+        _quick_actions(connection, user)
 
-    st.subheader("Мои задачи")
-    if role == "head_of_rail_logistics":
-        st.caption("Оперативная сводка (только чтение).")
-        routes = _rows(
-            connection,
-            """
-            SELECT s.route_id, COUNT(*) AS total,
-                   SUM(CASE WHEN s.validation_status='ready' THEN 1 ELSE 0 END) AS ready,
-                   SUM(CASE WHEN s.validation_status='blocked' THEN 1 ELSE 0 END) AS blocked
-            FROM shipments s GROUP BY s.route_id ORDER BY s.route_id
-            """,
-        )
-        st.dataframe(
-            [
-                {"Маршрут": r["route_id"], "Всего": r["total"],
-                 "Готовы к отправке": r["ready"], "Требуют исправления": r["blocked"]}
-                for r in routes
-            ],
-            width="stretch", hide_index=True,
-        )
-        _render_task_cards(connection, None, "Заблокированных отправок нет.")
-    elif role == "logistics_coordinator":
-        _render_task_cards(connection, None, "Заблокированных отправок нет.")
-    else:
-        _render_task_cards(connection, role, "Документов, требующих внимания, нет.")
+    st.markdown('<div class="dashboard-section-gap"></div>', unsafe_allow_html=True)
+    work_col, activity_col = st.columns([1.35, 1])
+    with work_col:
+        if role == "head_of_rail_logistics":
+            st.subheader("Оперативная сводка и задачи")
+            st.caption("Оперативная сводка · только чтение")
+            routes = _rows(
+                connection,
+                """
+                SELECT s.route_id, COUNT(*) AS total,
+                       SUM(CASE WHEN s.validation_status='ready' THEN 1 ELSE 0 END) AS ready,
+                       SUM(CASE WHEN s.validation_status='blocked' THEN 1 ELSE 0 END) AS blocked
+                FROM shipments s GROUP BY s.route_id ORDER BY s.route_id
+                """,
+            )
+            st.dataframe(
+                [
+                    {"Маршрут": r["route_id"], "Всего": r["total"],
+                     "Готовы": r["ready"], "Заблокированы": r["blocked"]}
+                    for r in routes
+                ],
+                width="stretch", hide_index=True,
+            )
+            _render_task_cards(connection, None, "Открытых задач нет.")
+        elif role == "logistics_coordinator":
+            st.subheader("Отправки, требующие внимания")
+            _render_task_cards(connection, None, "Открытых задач нет.")
+        else:
+            st.subheader("Мои задачи")
+            _render_task_cards(connection, role, "Открытых задач нет.")
 
-    _quick_actions(connection, user)
-
-    st.subheader("Последние изменения")
-    events = _recent_events(connection)
-    if events:
-        st.dataframe(
-            [
-                {
-                    "Время": event["at"],
-                    "Тип": event["kind"],
-                    "Отправка": event["shipment"],
-                    "Описание": event["description"],
-                    "Роль": _label(ROLE_LABELS, event["role"], event["role"] or "—"),
-                }
-                for event in events
-            ],
-            width="stretch", hide_index=True,
-        )
-    else:
-        st.markdown(
-            '<div class="empty-state">Последних изменений и событий проверки пока нет.</div>',
-            unsafe_allow_html=True,
-        )
+    with activity_col:
+        st.subheader("Последние изменения")
+        events = _recent_events(connection, limit=6)
+        if events:
+            st.markdown(_activity_table(events), unsafe_allow_html=True)
+        else:
+            st.markdown(
+                '<div class="empty-state">Последних изменений и событий проверки пока нет.</div>',
+                unsafe_allow_html=True,
+            )
 
 
 # --------------------------------------------------------------------------
@@ -990,7 +1049,7 @@ def _registry_rows(connection: sqlite3.Connection) -> list[dict]:
         connection,
         """
         SELECT s.shipment_id, s.container_number, s.batch_number, s.buyer,
-               s.route_id, s.validation_status, s.dispatch_status,
+               s.route_id, s.planned_dispatch, s.validation_status, s.dispatch_status,
                r.destination_country, r.destination_city,
                (SELECT COUNT(*) FROM documents d
                 WHERE d.shipment_id = s.shipment_id AND d.is_current = 1) AS doc_count
@@ -1002,7 +1061,7 @@ def _registry_rows(connection: sqlite3.Connection) -> list[dict]:
 
 
 REGISTRY_PAGE_SIZE = 10
-# Exactly six columns with explicit pixel widths so every column stays visible
+# Exactly seven columns with explicit pixel widths so every column stays visible
 # and aligned, regardless of the viewport. Built inside ``render_registry`` so
 # the column config objects are created during a Streamlit script run.
 
@@ -1029,7 +1088,7 @@ def render_registry(connection: sqlite3.Connection, user: dict) -> None:
 
     status_col, route_col, buyer_col, clear_col = st.columns([1, 1, 1, 0.8])
     status_filter = status_col.multiselect(
-        "Статус проверки", ["ready", "blocked"],
+        "Статус проверки", ["ready", "warning", "blocked", None],
         format_func=lambda v: _label(VALIDATION_LABELS, v), key="reg_status",
     )
     route_options = sorted({row["route_id"] for row in rows if row["route_id"]})
@@ -1060,6 +1119,7 @@ def render_registry(connection: sqlite3.Connection, user: dict) -> None:
     sort_labels = {
         "Номер отправки": "shipment_id",
         "Покупатель": "buyer",
+        "Плановая отправка": "planned_dispatch",
         "Статус проверки": "validation_status",
     }
     sort_col, asc_col, _spacer = st.columns([1, 1, 2])
@@ -1096,9 +1156,10 @@ def render_registry(connection: sqlite3.Connection, user: dict) -> None:
                 "Контейнер": row["container_number"] or "—",
                 "Покупатель": row["buyer"] or "—",
                 "Маршрут": row["route_id"] or "—",
+                "Плановая отправка": _shipment_date(row["planned_dispatch"]),
                 "Количество документов": row["doc_count"],
-                "Статус проверки": (
-                    "Готова" if row["validation_status"] == "ready" else "Заблокирована"
+                "Статус проверки": _label(
+                    VALIDATION_LABELS, row["validation_status"], "Не проверено"
                 ),
             }
             for row in page_rows
@@ -1117,14 +1178,19 @@ def render_registry(connection: sqlite3.Connection, user: dict) -> None:
         # row) fires the event, and no row-selection checkbox column appears.
         selection_mode="single-cell",
         column_config={
-            "Номер отправки": st.column_config.TextColumn("Номер отправки", width=120),
-            "Контейнер": st.column_config.TextColumn("Контейнер", width=140),
-            "Покупатель": st.column_config.TextColumn("Покупатель", width=150),
-            "Маршрут": st.column_config.TextColumn("Маршрут", width=80),
-            "Количество документов": st.column_config.NumberColumn(
-                "Количество документов", width=160
+            "Номер отправки": st.column_config.TextColumn("Отправка", width=125),
+            "Контейнер": st.column_config.TextColumn("Контейнер", width=125),
+            "Покупатель": st.column_config.TextColumn("Покупатель", width=155),
+            "Маршрут": st.column_config.TextColumn("Маршрут", width=95),
+            "Плановая отправка": st.column_config.TextColumn(
+                "Плановая отправка", width=125
             ),
-            "Статус проверки": st.column_config.TextColumn("Статус проверки", width=130),
+            "Количество документов": st.column_config.NumberColumn(
+                "Документов", width=95
+            ),
+            "Статус проверки": st.column_config.TextColumn(
+                "Проверка", width=135
+            ),
         },
         key=f"registry_table_{nonce}_{page}",
     )
@@ -1184,6 +1250,61 @@ def _shipment_documents(connection: sqlite3.Connection, shipment_id: str) -> lis
         """,
         (shipment_id,),
     )
+
+
+def _render_shipment_history(
+    connection: sqlite3.Connection, shipment: dict
+) -> None:
+    events = _rows(
+        connection,
+        """
+        SELECT e.edited_at AS at, d.document_type, d.document_number,
+               e.field_name, e.value_before, e.value_after, e.role, e.reason
+        FROM edits e
+        JOIN documents d ON d.document_id = e.document_id
+        WHERE d.shipment_id = ?
+        ORDER BY e.edited_at DESC, e.id DESC
+        """,
+        (shipment["shipment_id"],),
+    )
+    history = [
+        {
+            "Дата": event["at"],
+            "Действие": "Изменение документа",
+            "Документ": (
+                f'{_label(DOC_TYPE_LABELS, event["document_type"], event["document_type"])}'
+                f' · № {event["document_number"]}'
+            ),
+            "Поле": _label(FIELD_LABELS, event["field_name"], event["field_name"]),
+            "Было": event["value_before"] or "—",
+            "Стало": event["value_after"] or "—",
+            "Роль": _label(ROLE_LABELS, event["role"], event["role"] or "—"),
+            "Причина": event["reason"] or "—",
+        }
+        for event in events
+    ]
+    if shipment["confirmed_at"]:
+        history.insert(
+            0,
+            {
+                "Дата": shipment["confirmed_at"],
+                "Действие": "Подтверждение отправки",
+                "Документ": "—",
+                "Поле": "—",
+                "Было": "В работе",
+                "Стало": "Отправлено",
+                "Роль": _label(
+                    ROLE_LABELS, shipment["confirmed_by"], shipment["confirmed_by"] or "—"
+                ),
+                "Причина": "—",
+            },
+        )
+
+    st.subheader("История изменений и действий")
+    if history:
+        st.dataframe(history, width="stretch", hide_index=True)
+    else:
+        st.caption("Изменений и действий пока нет.")
 
 
 def _shipment_date(value: object) -> str:
@@ -1251,62 +1372,6 @@ def _shipment_document_check(
         rules = sorted({finding["rule_id"] for finding in findings})
         return "Есть замечания · " + ", ".join(rules), "amber"
     return "Нарушений не выявлено", "ready"
-
-
-def _render_shipment_document_view(
-    connection: sqlite3.Connection,
-    document: dict,
-    document_findings: list[dict],
-    shipment_status: str | None,
-) -> None:
-    check_label, _ = _shipment_document_check(
-        document, document_findings, shipment_status
-    )
-    st.markdown(
-        f"**{_label(DOC_TYPE_LABELS, document['document_type'], 'Документ')} "
-        f"№ {html.escape(str(document['document_number']))}**"
-    )
-    _shipment_info(
-        [
-            ("Тип документа", _label(DOC_TYPE_LABELS, document["document_type"], "Документ")),
-            ("Номер документа", document["document_number"]),
-            ("Версия", document["version"]),
-            ("Статус документа", _shipment_document_status(document["status"])),
-            ("Результат автоматической проверки", check_label),
-            ("Актуальность", "Текущая версия" if document["is_current"] else "Архивная версия"),
-            ("Дата документа", _shipment_date(document["issue_date"])),
-        ]
-        + [
-            (label, document[field] if document[field] is not None else "—")
-            for field, label in DOC_FIELD_ORDER
-            if field not in {"document_number", "version", "status", "issue_date"}
-        ]
-    )
-
-    history = _rows(
-        connection,
-        "SELECT * FROM edits WHERE document_id = ? ORDER BY edited_at DESC, id DESC",
-        (document["document_id"],),
-    )
-    st.markdown("**История изменений**")
-    if history:
-        st.dataframe(
-            [
-                {
-                    "Время": row["edited_at"],
-                    "Поле": _label(FIELD_LABELS, row["field_name"], "Поле документа"),
-                    "Было": row["value_before"] or "—",
-                    "Стало": row["value_after"] or "—",
-                    "Роль": _label(ROLE_LABELS, row["role"], "—"),
-                    "Причина": row["reason"],
-                }
-                for row in history
-            ],
-            width="stretch",
-            hide_index=True,
-        )
-    else:
-        st.caption("История изменений пуста.")
 
 
 def _parse_value(raw: str, kind: str):
@@ -1469,7 +1534,6 @@ def render_card(connection: sqlite3.Connection, user: dict) -> None:
 
     st.subheader("Документы")
     if documents:
-        selected_document_id = st.session_state.get("shipment_doc_view")
         for document in documents:
             with st.container(border=True):
                 doc_col, version_col, status_col, check_col, action_col = st.columns(
@@ -1505,27 +1569,7 @@ def render_card(connection: sqlite3.Connection, user: dict) -> None:
                     key=f"shipment-doc-view-{document['document_id']}",
                     width="stretch",
                 ):
-                    st.session_state.shipment_doc_view = document["document_id"]
-                    st.rerun()
-
-        selected_document = next(
-            (
-                document for document in documents
-                if document["document_id"] == selected_document_id
-            ),
-            None,
-        )
-        if selected_document is not None:
-            st.markdown("#### Сведения о документе")
-            if st.button("Скрыть сведения", key="shipment-doc-view-close"):
-                st.session_state.pop("shipment_doc_view", None)
-                st.rerun()
-            _render_shipment_document_view(
-                connection,
-                selected_document,
-                findings_by_document.get(selected_document["document_id"], []),
-                shipment["validation_status"],
-            )
+                    _open_record_dialog("document", document["document_id"])
     else:
         st.info("Документы по этой отправке не найдены.")
 
@@ -1571,18 +1615,26 @@ def render_card(connection: sqlite3.Connection, user: dict) -> None:
             actual = _shipment_finding_value(
                 finding["field_name"], finding["actual_value"]
             )
-            st.markdown(
-                '<div class="shipment-finding"><div class="shipment-finding-head">'
-                f'<div class="shipment-finding-title"><span class="shipment-finding-code">'
-                f'{html.escape(rule_id)}</span>{html.escape(title)}</div>'
-                f'<span class="{severity_class}">{html.escape(severity)}</span></div>'
-                f'<div class="shipment-finding-explanation">{html.escape(explanation)}</div>'
-                '<div class="shipment-finding-values">'
-                f'<span>Ожидалось: <strong>{html.escape(expected)}</strong></span>'
-                f'<span>Фактически: <strong>{html.escape(actual)}</strong></span>'
-                "</div></div>",
-                unsafe_allow_html=True,
-            )
+            with st.container(border=True):
+                finding_col, action_col = st.columns([5, 1])
+                finding_col.markdown(
+                    '<div class="shipment-finding-head">'
+                    f'<div class="shipment-finding-title"><span class="shipment-finding-code">'
+                    f'{html.escape(rule_id)}</span>{html.escape(title)}</div>'
+                    f'<span class="{severity_class}">{html.escape(severity)}</span></div>'
+                    f'<div class="shipment-finding-explanation">{html.escape(explanation)}</div>'
+                    '<div class="shipment-finding-values">'
+                    f'<span>Ожидалось: <strong>{html.escape(expected)}</strong></span>'
+                    f'<span>Фактически: <strong>{html.escape(actual)}</strong></span>'
+                    "</div>",
+                    unsafe_allow_html=True,
+                )
+                if action_col.button(
+                    "Исправить",
+                    key=f"finding-correction-{finding['id']}",
+                    width="stretch",
+                ):
+                    _open_record_dialog("finding", finding["id"])
 
     owned = [
         doc for doc in documents
@@ -1603,6 +1655,8 @@ def render_card(connection: sqlite3.Connection, user: dict) -> None:
                 _render_edit_form(connection, user, document)
     else:
         st.caption("Нет актуальных документов, доступных для редактирования вашей ролью.")
+
+    _render_shipment_history(connection, shipment)
 
     st.divider()
     if shipment["validation_status"] == "blocked":
@@ -1813,33 +1867,96 @@ def _render_document_detail(connection: sqlite3.Connection, user: dict, document
         st.caption("Документ доступен только для чтения для вашей роли.")
 
 
-def _close_document_dialog() -> None:
-    st.session_state.pop("documents_selected_document", None)
+@st.dialog(
+    "Сведения",
+    width="large",
+    dismissible=True,
+    on_dismiss=_close_record_dialog,
+)
+def _render_active_record_dialog(username: str) -> None:
+    dialog = st.session_state.get("active_record_dialog")
+    if not dialog:
+        return
 
+    connection = connect()
+    try:
+        user_row = connection.execute(
+            "SELECT * FROM users WHERE username = ?", (username,)
+        ).fetchone()
+        if user_row is None:
+            st.error("Не удалось определить пользователя.")
+            return
+        user = dict(user_row)
+        document_rows = _document_rows(connection)
+        record_type = dialog.get("type")
+        record_id = dialog.get("id")
 
-def _show_document_dialog(user: dict, document: dict) -> None:
-    title = (
-        f"{_label(DOC_TYPE_LABELS, document['document_type'], 'Документ')} "
-        f"— № {document['document_number']}"
-    )
+        if record_type == "document":
+            document = next(
+                (row for row in document_rows if row["document_id"] == record_id),
+                None,
+            )
+            if document is None:
+                st.warning("Документ больше не найден.")
+            else:
+                st.subheader(
+                    f"{_label(DOC_TYPE_LABELS, document['document_type'], 'Документ')} "
+                    f"— № {document['document_number']}"
+                )
+                _render_document_detail(connection, user, document)
+        elif record_type == "finding":
+            finding = connection.execute(
+                """
+                SELECT f.*, d.document_type
+                FROM findings f
+                LEFT JOIN documents d ON d.document_id = f.document_id
+                WHERE f.id = ?
+                """,
+                (record_id,),
+            ).fetchone()
+            if finding is None:
+                st.warning("Несоответствие больше не найдено. Обновите результаты проверки.")
+            else:
+                finding = dict(finding)
+                st.subheader(
+                    _label(
+                        RULE_LABELS,
+                        finding["rule_id"],
+                        finding["description"],
+                    )
+                )
+                st.markdown(
+                    f"**Отправка:** {html.escape(finding['shipment_id'])}  \n"
+                    f"**Документ:** {html.escape(_label(DOC_TYPE_LABELS, finding['document_type'], 'Не указан'))}  \n"
+                    f"**Ожидалось:** {html.escape(_format_finding_value(finding['field_name'], finding['expected_value']))}  \n"
+                    f"**Фактически:** {html.escape(_format_finding_value(finding['field_name'], finding['actual_value']))}"
+                )
+                document = next(
+                    (
+                        row
+                        for row in document_rows
+                        if row["document_id"] == finding["document_id"]
+                    ),
+                    None,
+                )
+                if document is not None:
+                    _render_document_detail(connection, user, document)
+                else:
+                    st.info(
+                        "Документ отсутствует. Создание новых документов "
+                        "в приложении не предусмотрено."
+                    )
+        else:
+            st.error("Не удалось определить тип открываемой записи.")
+    finally:
+        connection.close()
 
-    @st.dialog(
-        title,
-        width="medium",
-        dismissible=True,
-        on_dismiss=_close_document_dialog,
-    )
-    def show_details() -> None:
-        dialog_connection = connect()
-        try:
-            _render_document_detail(dialog_connection, user, document)
-            if st.button("Закрыть", key="document-dialog-close"):
-                _close_document_dialog()
-                st.rerun()
-        finally:
-            dialog_connection.close()
-
-    show_details()
+    if st.button(
+        "Закрыть",
+        key=f"record-dialog-close-{dialog.get('type')}-{dialog.get('id')}",
+    ):
+        _close_record_dialog()
+        st.rerun()
 
 
 def _document_matches(
@@ -2008,14 +2125,14 @@ def render_documents(connection: sqlite3.Connection, user: dict) -> None:
         styled_frame,
         width="stretch",
         hide_index=True,
-        height=560,
-        row_height=42,
+        height=480,
+        row_height=38,
         on_select="rerun",
         selection_mode="single-cell",
         key=f"documents-registry-table-{table_nonce}-{page}",
         column_config={
             "Тип документа": st.column_config.TextColumn(
-                "Тип документа", width=180
+                "Тип документа", width=225
             ),
             "Номер документа": st.column_config.TextColumn(
                 "Номер документа", width=195
@@ -2024,7 +2141,7 @@ def render_documents(connection: sqlite3.Connection, user: dict) -> None:
             "Контейнер": st.column_config.TextColumn("Контейнер", width=110),
             "Версия": st.column_config.TextColumn("Версия", width=105),
             "Ответственная роль": st.column_config.TextColumn(
-                "Ответственная роль", width=160
+                "Ответственная роль", width=190
             ),
             "Статус проверки": st.column_config.TextColumn(
                 "Статус проверки", width=235
@@ -2034,7 +2151,7 @@ def render_documents(connection: sqlite3.Connection, user: dict) -> None:
     selected_cells = event.selection.cells if event and event.selection else []
     selected_document = _document_for_cell_selection(page_rows, selected_cells)
     if selected_document is not None:
-        st.session_state.documents_selected_document = selected_document["document_id"]
+        _open_record_dialog("document", selected_document["document_id"])
         st.session_state.documents_table_nonce = table_nonce + 1
 
     page_col, label_col, next_col = st.columns([1, 2, 1])
@@ -2059,15 +2176,6 @@ def render_documents(connection: sqlite3.Connection, user: dict) -> None:
         key="documents-next-page",
         width="stretch",
     )
-
-    selected_id = st.session_state.get("documents_selected_document")
-    selected_document = next(
-        (row for row in rows if row["document_id"] == selected_id),
-        None,
-    )
-    if selected_document is not None:
-        _show_document_dialog(user, selected_document)
-
 
 # --------------------------------------------------------------------------
 # Проверка документов
@@ -2098,69 +2206,268 @@ def render_validation(connection: sqlite3.Connection, user: dict) -> None:
         ]
     )
 
-    st.subheader("Правила проверки")
-    st.dataframe(
-        [
-            {
-                "Код": rule["rule_id"],
-                "Описание": _label(RULE_LABELS, rule["rule_id"], rule["check_name"]),
-                "Проверяемое поле": _label(FIELD_LABELS, RULE_FIELDS.get(rule["rule_id"]), "—"),
-                "Важность": _label(SEVERITY_LABELS, rule["severity"], rule["severity"]),
-            }
-            for rule in rules
-        ],
-        width="stretch", hide_index=True,
+    results_tab, rules_tab = st.tabs(
+        ["Результаты проверки", "Правила проверки"]
     )
-
-    st.subheader("Результаты проверки")
     findings = _rows(
         connection,
         """
-        SELECT f.shipment_id, f.rule_id, d.document_type, f.description,
-               f.responsible_role, f.detected_at, s.validation_status
+        SELECT f.id, f.shipment_id, s.container_number, f.document_id,
+               d.document_type, f.rule_id, f.field_name, f.expected_value,
+               f.actual_value, f.description, f.severity, f.responsible_role,
+               f.detected_at, s.validation_status
         FROM findings f
         JOIN shipments s ON s.shipment_id = f.shipment_id
         LEFT JOIN documents d ON d.document_id = f.document_id
-        ORDER BY f.shipment_id, f.rule_id
+        ORDER BY CASE WHEN f.severity = 'Block' THEN 0 ELSE 1 END,
+                 f.shipment_id, f.rule_id
         """,
     )
-    col1, col2, col3, col4 = st.columns(4)
-    f_shipment = col1.selectbox("Отправка", ["Все"] + sorted({f["shipment_id"] for f in findings}))
-    f_rule = col2.selectbox("Правило", ["Все"] + sorted({f["rule_id"] for f in findings}))
-    f_type = col3.selectbox(
-        "Тип документа", ["Все"] + sorted({_label(DOC_TYPE_LABELS, f["document_type"], "—") for f in findings})
-    )
-    f_status = col4.selectbox("Статус отправки", ["Все", "ready", "blocked"],
-                              format_func=lambda v: _label(VALIDATION_LABELS, v) if v != "Все" else "Все")
+    with results_tab:
+        col1, col2, col3, col4 = st.columns([1.2, 1, 1.4, 1.2])
+        f_shipment = col1.selectbox(
+            "Отправка", ["Все"] + sorted({f["shipment_id"] for f in findings}),
+            key="validation-shipment-filter",
+        )
+        f_rule = col2.selectbox(
+            "Правило", ["Все"] + sorted({f["rule_id"] for f in findings}),
+            key="validation-rule-filter",
+        )
+        f_type = col3.selectbox(
+            "Тип документа",
+            ["Все"] + sorted({
+                _label(DOC_TYPE_LABELS, f["document_type"], "Не указан")
+                for f in findings
+            }),
+            key="validation-document-filter",
+        )
+        f_status = col4.selectbox(
+            "Статус отправки",
+            ["Все", "ready", "blocked"],
+            format_func=lambda value: (
+                "Все" if value == "Все" else _label(VALIDATION_LABELS, value)
+            ),
+            key="validation-status-filter",
+        )
 
-    def match(row: dict) -> bool:
-        if f_shipment != "Все" and row["shipment_id"] != f_shipment:
-            return False
-        if f_rule != "Все" and row["rule_id"] != f_rule:
-            return False
-        if f_type != "Все" and _label(DOC_TYPE_LABELS, row["document_type"], "—") != f_type:
-            return False
-        if f_status != "Все" and row["validation_status"] != f_status:
-            return False
-        return True
+        shown = [
+            row for row in findings
+            if (f_shipment == "Все" or row["shipment_id"] == f_shipment)
+            and (f_rule == "Все" or row["rule_id"] == f_rule)
+            and (
+                f_type == "Все"
+                or _label(DOC_TYPE_LABELS, row["document_type"], "Не указан") == f_type
+            )
+            and (f_status == "Все" or row["validation_status"] == f_status)
+        ]
+        if shown:
+            frame = pd.DataFrame(
+                [
+                    {
+                        "Отправка": row["shipment_id"],
+                        "Контейнер": row["container_number"],
+                        "Документ": _label(
+                            DOC_TYPE_LABELS, row["document_type"], "Не указан"
+                        ),
+                        "Правило": _label(RULE_LABELS, row["rule_id"], row["rule_id"]),
+                        "Проблема": _label(
+                            RULE_LABELS, row["rule_id"], row["description"]
+                        ),
+                        "Ожидалось": _format_finding_value(
+                            row["field_name"], row["expected_value"]
+                        ),
+                        "Фактически": _format_finding_value(
+                            row["field_name"], row["actual_value"]
+                        ),
+                        "Важность": _label(
+                            SEVERITY_LABELS, row["severity"], row["severity"]
+                        ),
+                    }
+                    for row in shown
+                ]
+            )
+            styled = frame.style.map(
+                lambda value: (
+                    "background-color:#FBE7E7;color:#B93A3A;font-weight:700;"
+                    if value == "Блокирующая" else ""
+                ),
+                subset=["Важность"],
+            )
+            st.caption("Выберите строку, чтобы открыть подробности и доступное исправление.")
+            nonce = st.session_state.get("validation_findings_nonce", 0)
+            event = st.dataframe(
+                styled,
+                width="stretch",
+                hide_index=True,
+                on_select="rerun",
+                selection_mode="single-cell",
+                key=f"validation-findings-{nonce}",
+                column_config={
+                    "Отправка": st.column_config.TextColumn("Отправка", width=115),
+                    "Контейнер": st.column_config.TextColumn("Контейнер", width=125),
+                    "Документ": st.column_config.TextColumn("Документ", width=205),
+                    "Правило": st.column_config.TextColumn("Правило", width=210),
+                    "Проблема": st.column_config.TextColumn("Проблема", width=280),
+                    "Ожидалось": st.column_config.TextColumn("Ожидалось", width=140),
+                    "Фактически": st.column_config.TextColumn("Фактически", width=140),
+                    "Важность": st.column_config.TextColumn("Важность", width=120),
+                },
+            )
+            cells = event.selection.cells if event and event.selection else []
+            if cells and 0 <= cells[0][0] < len(shown):
+                _open_record_dialog("finding", shown[cells[0][0]]["id"])
+                st.session_state.validation_findings_nonce = nonce + 1
+        else:
+            st.info("Несоответствий по заданным фильтрам нет.")
 
-    shown = [row for row in findings if match(row)]
-    if shown:
+    with rules_tab:
+        st.caption("Проверки, применяемые при повторной валидации.")
         st.dataframe(
             [
                 {
-                    "Отправка": row["shipment_id"], "Правило": row["rule_id"],
-                    "Тип документа": _label(DOC_TYPE_LABELS, row["document_type"], "—"),
-                    "Описание": _label(RULE_LABELS, row["rule_id"], row["description"]),
-                    "Ответственная роль": _label(ROLE_LABELS, row["responsible_role"], "—"),
-                    "Дата обнаружения": row["detected_at"],
+                    "Код": rule["rule_id"],
+                    "Описание": _label(RULE_LABELS, rule["rule_id"], rule["check_name"]),
+                    "Проверяемое поле": _label(
+                        FIELD_LABELS, RULE_FIELDS.get(rule["rule_id"]), "—"
+                    ),
+                    "Важность": _label(SEVERITY_LABELS, rule["severity"], rule["severity"]),
                 }
-                for row in shown
+                for rule in rules
             ],
-            width="stretch", hide_index=True,
+            width="stretch",
+            hide_index=True,
+        )
+
+
+# --------------------------------------------------------------------------
+# Задачи
+# --------------------------------------------------------------------------
+
+TASK_STATUS_LABELS = {"open": "Открыта", "resolved": "Решена"}
+
+
+def _task_problem_description(task: dict) -> str:
+    title = _label(RULE_LABELS, task["rule_id"], task["description"])
+    if task["field_name"] is None:
+        return title
+    field = _label(FIELD_LABELS, task["field_name"], task["field_name"])
+    expected = _format_finding_value(task["field_name"], task["expected_value"])
+    actual = _format_finding_value(task["field_name"], task["actual_value"])
+    return f"{title}\n{field}: ожидалось {expected}, получено {actual}"
+
+
+def render_tasks(connection: sqlite3.Connection, user: dict) -> None:
+    st.title("Задачи")
+    is_head = user["role"] == "head_of_rail_logistics"
+    st.markdown(
+        '<div class="page-sub">'
+        + (
+            "Общий реестр задач. Доступ только для чтения."
+            if is_head
+            else "Задачи, назначенные вашей роли."
+        )
+        + "</div>",
+        unsafe_allow_html=True,
+    )
+
+    sql = """
+        SELECT t.task_id, t.shipment_id, s.container_number, t.document_type,
+               t.rule_id, t.field_name, t.expected_value, t.actual_value,
+               t.description, t.responsible_role, t.status, t.created_at
+        FROM tasks t
+        JOIN shipments s ON s.shipment_id = t.shipment_id
+    """
+    params: tuple = ()
+    if not is_head:
+        sql += " WHERE t.responsible_role = ?"
+        params = (user["role"],)
+    sql += " ORDER BY t.created_at DESC, t.task_id DESC"
+    rows = _rows(connection, sql, params)
+
+    role_col, type_col = st.columns([1, 1])
+
+    if is_head:
+        role_options = ["Все роли", "Не назначена", *ROLE_LABELS]
+        role_filter = role_col.selectbox(
+            "Ответственная роль",
+            role_options,
+            format_func=lambda value: (
+                value
+                if value in {"Все роли", "Не назначена"}
+                else ROLE_LABELS[value]
+            ),
+            key="tasks-role-filter",
         )
     else:
-        st.info("Несоответствий по заданным фильтрам нет.")
+        role_filter = role_col.selectbox(
+            "Ответственная роль",
+            [user["role"]],
+            format_func=lambda value: ROLE_LABELS[value],
+            key="tasks-role-filter",
+        )
+
+    document_types = sorted(
+        {row["document_type"] for row in rows if row["document_type"] is not None}
+    )
+    document_options = ["Все документы", *document_types]
+    document_filter = type_col.selectbox(
+        "Тип документа",
+        document_options,
+        format_func=lambda value: (
+            value if value == "Все документы" else _label(DOC_TYPE_LABELS, value, value)
+        ),
+        key="tasks-document-filter",
+    )
+
+    def matches_filters(task: dict) -> bool:
+        if is_head:
+            if role_filter == "Не назначена" and task["responsible_role"] is not None:
+                return False
+            if role_filter not in {"Все роли", "Не назначена"} and task["responsible_role"] != role_filter:
+                return False
+        if document_filter != "Все документы" and task["document_type"] != document_filter:
+            return False
+        return True
+
+    filtered = [task for task in rows if matches_filters(task)]
+    open_tasks = [task for task in filtered if task["status"] == "open"]
+    resolved_tasks = [task for task in filtered if task["status"] == "resolved"]
+    st.caption(
+        "Открытые задачи сохраняются, пока повторная проверка не устранит несоответствие."
+    )
+    open_tab, resolved_tab = st.tabs(
+        [f"Открытые · {len(open_tasks)}", f"Завершённые · {len(resolved_tasks)}"]
+    )
+
+    def render_task_table(task_rows: list[dict], empty_text: str) -> None:
+        if not task_rows:
+            st.info(empty_text)
+            return
+        st.dataframe(
+            [
+                {
+                    "Отправка": task["shipment_id"],
+                    "Контейнер": task["container_number"],
+                    "Документ": _label(
+                        DOC_TYPE_LABELS, task["document_type"], "Не указан"
+                    ),
+                    "Проблема": _task_problem_description(task),
+                    "Ответственная роль": _label(
+                        ROLE_LABELS, task["responsible_role"], "Не назначена"
+                    ),
+                    "Статус": TASK_STATUS_LABELS[task["status"]],
+                    "Создана": _shipment_date(task["created_at"]),
+                }
+                for task in task_rows
+            ],
+            width="stretch",
+            hide_index=True,
+        )
+
+    with open_tab:
+        render_task_table(open_tasks, "Открытых задач по заданным фильтрам нет.")
+    with resolved_tab:
+        render_task_table(resolved_tasks, "Завершённых задач нет.")
 
 
 # --------------------------------------------------------------------------
@@ -2600,6 +2907,7 @@ def render_profile(connection: sqlite3.Connection, user: dict) -> None:
     if st.button("Выйти из системы"):
         for key in (
             "user", "screen", "selected_shipment", "flash", "nav_radio",
+            "active_record_dialog",
             "doc_selected", "profile_password_form_open", "profile_photo_error",
             "profile_photo_notice", "profile_photo_widget_nonce",
             "profile_photo_upload_open",
@@ -2618,6 +2926,7 @@ RENDERERS = {
     "card": render_card,
     "documents": render_documents,
     "validation": render_validation,
+    "tasks": render_tasks,
     "dispatch": render_dispatch,
     "analytics": render_analytics,
     "profile": render_profile,
@@ -2647,7 +2956,8 @@ def main() -> None:
             user = dict(fresh)
             st.session_state.user = user
 
-        _sidebar(user)
+        tasks.backfill_existing_findings(connection)
+        _sidebar(connection, user)
         flash = st.session_state.pop("flash", None)
         if flash:
             st.success(flash)
@@ -2656,8 +2966,11 @@ def main() -> None:
         if not _can_access(user["role"], screen):
             screen = ROLE_NAV[user["role"]][0]
         RENDERERS[screen](connection, user)
+        if st.session_state.get("active_record_dialog"):
+            _render_active_record_dialog(user["username"])
     finally:
         connection.close()
 
 
-main()
+if __name__ == "__main__":
+    main()

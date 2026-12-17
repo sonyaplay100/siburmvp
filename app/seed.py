@@ -33,6 +33,7 @@ EXPECTED_COUNTS = {
     "document_types": 6,
     "issuer_role_map": 5,
     "findings": 0,
+    "tasks": 0,
     "edits": 0,
 }
 

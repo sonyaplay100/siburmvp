@@ -22,7 +22,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
-from app.db import connect
+from app.db import connect, lock_shipment
+from app import tasks
 
 SEVERITY_BLOCK = "Block"
 
@@ -537,6 +538,7 @@ def run_validation(
 
     with connection:
         for shipment_id in shipment_ids:
+            lock_shipment(connection, shipment_id)
             findings = validate_shipment(
                 connection,
                 shipment_id,
@@ -578,6 +580,9 @@ def run_validation(
             connection.execute(
                 "UPDATE shipments SET validation_status = ? WHERE shipment_id = ?",
                 (status, shipment_id),
+            )
+            tasks.sync_shipment_tasks(
+                connection, shipment_id, timestamp=detected_at
             )
             results[shipment_id] = {"status": status, "findings": findings}
 

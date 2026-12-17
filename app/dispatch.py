@@ -11,6 +11,8 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime, timezone
 
+from app.db import lock_shipment
+
 DISPATCH_ROLE = "logistics_coordinator"
 SEVERITY_BLOCK = "Block"
 
@@ -80,21 +82,35 @@ def confirm_dispatch(
             f"Only {DISPATCH_ROLE} may confirm dispatch, not {role!r}"
         )
 
-    blockers = dispatch_blockers(connection, shipment_id)
-    if blockers:
-        raise DispatchBlockedError(
-            "Dispatch is blocked: " + "; ".join(blockers)
-        )
-
     timestamp = confirmed_at or datetime.now(timezone.utc).isoformat()
     with connection:
-        connection.execute(
+        lock_shipment(connection, shipment_id)
+        blockers = dispatch_blockers(connection, shipment_id)
+        if blockers:
+            raise DispatchBlockedError(
+                "Dispatch is blocked: " + "; ".join(blockers)
+            )
+
+        cursor = connection.execute(
             """
             UPDATE shipments
             SET dispatch_status = 'dispatched',
                 confirmed_by = ?,
                 confirmed_at = ?
-            WHERE shipment_id = ? AND dispatch_status = 'in_progress'
+            WHERE shipment_id = ?
+              AND validation_status = 'ready'
+              AND dispatch_status = 'in_progress'
+              AND NOT EXISTS (
+                  SELECT 1 FROM findings
+                  WHERE findings.shipment_id = shipments.shipment_id
+                    AND findings.severity = ?
+              )
             """,
-            (role, timestamp, shipment_id),
+            (role, timestamp, shipment_id, SEVERITY_BLOCK),
         )
+        if cursor.rowcount == 0:
+            blockers = dispatch_blockers(connection, shipment_id)
+            if blockers:
+                raise DispatchBlockedError(
+                    "Dispatch is blocked: " + "; ".join(blockers)
+                )

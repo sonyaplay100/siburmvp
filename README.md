@@ -92,9 +92,10 @@ The sidebar navigation is permission-based. Available sections are:
 2. «Реестр отправок» — searchable, filterable, sortable, paginated registry; selecting a shipment opens its details.
 3. «Документы» — searchable, filterable, sortable, paginated document registry. Selecting a row opens a modal with document details, original document status, automated validation results, findings, and edit history. Existing role-authorized document edits are available in the modal.
 4. «Проверка документов» — stored validation rules and findings, status summaries, filters, and a coordinator action to revalidate shipments.
-5. «Подтверждение отправки» — available only to the logistics coordinator. Confirmation requires a ready shipment with no blocking findings.
-6. «Аналитика и отчёты» — read-only shipment, route, finding, tariff, and storage-cost analytics.
-7. «Профиль» — employee photo, editable display name, read-only login and role, password change, and role-based capabilities. Profile photos are stored locally during SQLite development; on Render they require a configured Persistent Disk (see Render notes).
+5. «Задачи» — automatically synchronized with validation findings; employees see tasks assigned to their role, while the head of rail logistics has a read-only overall dashboard. Status, responsible-role, and document-type filters are available. Findings for document types with no configured owner remain unassigned and are visible in the overall dashboard; no role is invented.
+6. «Подтверждение отправки» — available only to the logistics coordinator. Confirmation requires a ready shipment with no blocking findings.
+7. «Аналитика и отчёты» — read-only shipment, route, finding, tariff, and storage-cost analytics.
+8. «Профиль» — employee photo, editable display name, read-only login and role, password change, and role-based capabilities. Profile photos are stored locally during SQLite development; on Render they require a configured Persistent Disk (see Render notes).
 
 The sidebar shows the employee's display name and role, the navigation is permission-based, and there is a logout button.
 
@@ -133,6 +134,7 @@ These checks use a disposable, freshly initialized database. If `data/app.db` al
 | sources | 11 |
 | users | 5 |
 | findings | 0 |
+| tasks | 0 |
 | edits | 0 |
 
 3. Confirm the spot checks for the five known source errors:
@@ -165,6 +167,7 @@ Application tables:
 - `rules` — the 17 checks, all severity `Block` in the source file.
 - `dataset_expected`, `dataset_findings`, `dataset_corrections` — imported workbook oracle rows used by validation checks.
 - `findings` — live validation findings, replaced when processed shipments are revalidated.
+- `tasks` — additive task history linked to findings by a stable identifier. Revalidation updates unresolved tasks, resolves tasks when findings disappear, and creates a new history row if a finding later returns. Existing live findings are backfilled at application startup. Tasks do not change validation or dispatch status.
 - `edits` — audit history for permitted document edits.
 - `tariffs`, `cost_examples`, `sources` — reference data used by the analytics page.
 - `user_credentials` — credential store added by `app/auth.py` (PBKDF2-HMAC-SHA256 hashes and per-user salts). Not part of the workbook import.
@@ -182,6 +185,8 @@ Findings in the workbook name the invoice amount field `invoice_amount_usd_demo`
 ## Current implementation boundaries
 
 - Only the logistics coordinator can confirm dispatch. The head of rail logistics is read-only and has access to analytics.
+- Task resolution follows successful validation only; tasks never override blocking findings or dispatch restrictions.
+- Tariff tables contain published rates and illustrative cost examples, but shipment-specific storage/hold durations and reliable tariff applicability are unavailable. The application does not calculate or display delay-cost estimates.
 - Certificate of origin stays read-only. No extra user role is created.
 - The `warning` status exists in the shipment status constraint, but no non-blocking rule is configured. The current workbook produces only ready and blocked shipments.
 - Shipment creation is not provided by the current application; shipments are loaded from the workbook.

@@ -215,6 +215,27 @@ CREATE TABLE IF NOT EXISTS findings (
     detected_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS tasks (
+    task_id INTEGER PRIMARY KEY,
+    shipment_id TEXT NOT NULL REFERENCES shipments (shipment_id),
+    finding_key TEXT NOT NULL,
+    finding_id INTEGER,
+    document_type TEXT REFERENCES document_types (document_type),
+    rule_id TEXT NOT NULL REFERENCES rules (rule_id),
+    field_name TEXT,
+    expected_value TEXT,
+    actual_value TEXT,
+    description TEXT NOT NULL,
+    responsible_role TEXT REFERENCES users (role),
+    status TEXT NOT NULL CHECK (status IN ('open', 'resolved')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    resolved_at TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_tasks_open_finding
+ON tasks (finding_key) WHERE status = 'open';
+
 CREATE TABLE IF NOT EXISTS edits (
     id INTEGER PRIMARY KEY,
     document_id TEXT NOT NULL REFERENCES documents (document_id),
@@ -444,6 +465,27 @@ CREATE TABLE IF NOT EXISTS findings (
     detected_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS tasks (
+    task_id SERIAL PRIMARY KEY,
+    shipment_id TEXT NOT NULL REFERENCES shipments (shipment_id),
+    finding_key TEXT NOT NULL,
+    finding_id INTEGER,
+    document_type TEXT REFERENCES document_types (document_type),
+    rule_id TEXT NOT NULL REFERENCES rules (rule_id),
+    field_name TEXT,
+    expected_value TEXT,
+    actual_value TEXT,
+    description TEXT NOT NULL,
+    responsible_role TEXT REFERENCES users (role),
+    status TEXT NOT NULL CHECK (status IN ('open', 'resolved')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    resolved_at TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_tasks_open_finding
+ON tasks (finding_key) WHERE status = 'open';
+
 CREATE TABLE IF NOT EXISTS edits (
     id SERIAL PRIMARY KEY,
     document_id TEXT NOT NULL REFERENCES documents (document_id),
@@ -517,6 +559,21 @@ def using_postgres() -> bool:
 
 def is_postgres(connection: object) -> bool:
     return isinstance(connection, PostgresConnection)
+
+
+def lock_shipment(connection, shipment_id: str) -> None:
+    """Serialize shipment validation and dispatch for one shipment."""
+    if is_postgres(connection):
+        connection.execute(
+            "SELECT shipment_id FROM shipments WHERE shipment_id = ? FOR UPDATE",
+            (shipment_id,),
+        ).fetchone()
+        return
+
+    connection.execute(
+        "UPDATE shipments SET validation_status = validation_status WHERE shipment_id = ?",
+        (shipment_id,),
+    )
 
 
 # --------------------------------------------------------------------------
