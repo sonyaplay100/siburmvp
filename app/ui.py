@@ -1051,7 +1051,9 @@ def render_registry(connection: sqlite3.Connection, user: dict) -> None:
         width="stretch",
         hide_index=True,
         on_select="rerun",
-        selection_mode="single-row",
+        # Cell selection: a click on ANY cell of a row (i.e. anywhere on the
+        # row) fires the event, and no row-selection checkbox column appears.
+        selection_mode="single-cell",
         column_config={
             "Номер отправки": st.column_config.TextColumn("Номер отправки", width=120),
             "Контейнер": st.column_config.TextColumn("Контейнер", width=140),
@@ -1065,10 +1067,12 @@ def render_registry(connection: sqlite3.Connection, user: dict) -> None:
         key=f"registry_table_{nonce}_{page}",
     )
 
-    selected = event.selection.rows if event and event.selection else []
-    if selected:
-        st.session_state.reg_table_nonce = nonce + 1
-        _open_card(page_rows[selected[0]]["shipment_id"])
+    cells = event.selection.cells if event and event.selection else []
+    if cells:
+        row_index = cells[0][0]
+        if 0 <= row_index < len(page_rows):
+            st.session_state.reg_table_nonce = nonce + 1
+            _open_card(page_rows[row_index]["shipment_id"])
 
     nav = st.columns([1, 3, 1])
     if nav[0].button("← Назад", disabled=page <= 1, width="stretch"):
