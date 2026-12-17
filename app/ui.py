@@ -3046,6 +3046,10 @@ def main() -> None:
 
         tasks.backfill_existing_findings(connection)
         _sidebar(connection, user)
+        st.info(
+    "Учебные данные / Educational data. Отправки, партии, покупатели и документы вымышлены. "
+    "Shipments, batches, buyers and documents are fictional; product, route and tariff references come from public sources."
+)
         flash = st.session_state.pop("flash", None)
         if flash:
             st.success(flash)
