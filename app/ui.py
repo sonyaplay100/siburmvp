@@ -196,33 +196,10 @@ _CSS = """
     width: auto; min-width: 0; flex: 0 0 auto;
   }
 
-  /* ---------- Registry: structured data table ---------- */
-  div[class*="st-key-registry_head"] { margin-bottom: 0 !important; }
-  div[class*="st-key-registry_head"] [data-testid="stHorizontalBlock"] { gap: 0; }
-  div[class*="st-key-registry_head"] [data-testid="stColumn"] {
-    background: #F5F7FA; border-top: 1px solid var(--border);
-    border-bottom: 1px solid var(--border); padding: 10px 12px;
-  }
-  .reg-th { color: var(--navy); font-weight: 700; font-size: 13px; line-height: 1.3; }
-
-  div[class*="st-key-registry_table"] { gap: 0 !important; }
-  div[class*="st-key-registry_table"] [data-testid="stHorizontalBlock"] { gap: 0; }
-  div[class*="st-key-registry_table"] [data-testid="stColumn"] {
-    background: #FFFFFF; border-bottom: 1px solid var(--border); padding: 9px 12px;
-  }
-  .reg-td { color: var(--text); font-size: 13.5px; line-height: 1.35; }
-  div[class*="st-key-registry_table"] [data-testid="stButton"] { margin: 0; }
-  div[class*="st-key-registry_table"] [data-testid="stButton"] > button {
-    background: transparent; border: none; box-shadow: none; padding: 0;
-    min-height: 0; height: auto; width: auto; border-radius: 0;
-    color: var(--accent); font-weight: 700; text-decoration: none;
-  }
-  div[class*="st-key-registry_table"] [data-testid="stButton"] > button:hover {
-    background: transparent; color: #1F66AC; text-decoration: underline;
-  }
-  div[class*="st-key-registry_table"] [data-testid="stButton"] > button p {
-    color: inherit; font-weight: 700; font-size: 13.5px;
-  }
+  /* ---------- Registry: native Streamlit data grid ---------- */
+  /* The table is rendered by st.dataframe (glide-data-grid canvas), so no
+     fragile per-cell CSS is needed. Only the summary line is styled here. */
+  .reg-summary { color: var(--muted); font-size: 13px; margin: 4px 0 12px; }
 
   /* ---------- Empty state ---------- */
   .empty-state { background: #FFFFFF; border: 1px dashed var(--border); border-radius: 12px;
@@ -326,6 +303,19 @@ def _status_styler(frame: pd.DataFrame, columns: list[str]):
         if column in frame.columns:
             styler = styler.map(_status_colors, subset=[column])
     return styler
+
+
+def _registry_status_style(value: str) -> str:
+    """Cell styling for the registry status column.
+
+    Green for ``Готова`` and red for ``Заблокирована`` so the two states stay
+    visually distinct inside the native data grid (no DOM/CSS hacks required).
+    """
+    if value == "Готова":
+        return "background-color:#E6F4EC;color:#1E7A4D;font-weight:700;"
+    if value == "Заблокирована":
+        return "background-color:#FBE7E7;color:#B93A3A;font-weight:700;"
+    return ""
 
 
 def _readiness_chart(ready: int, blocked: int) -> None:
@@ -949,31 +939,43 @@ def _registry_rows(connection: sqlite3.Connection) -> list[dict]:
     )
 
 
+REGISTRY_PAGE_SIZE = 10
+# Exactly six columns with explicit pixel widths so every column stays visible
+# and aligned, regardless of the viewport. Built inside ``render_registry`` so
+# the column config objects are created during a Streamlit script run.
+
+
 def _clear_registry_filters() -> None:
-    for key in ("reg_search", "reg_status", "reg_route", "reg_buyer", "reg_sort", "reg_asc", "reg_size"):
+    for key in ("reg_search", "reg_status", "reg_route", "reg_buyer", "reg_sort", "reg_asc"):
         st.session_state.pop(key, None)
     st.session_state.reg_page = 1
 
 
 def render_registry(connection: sqlite3.Connection, user: dict) -> None:
+    rows = _registry_rows(connection)
+    total_all = len(rows)
+
     st.title("Реестр отправок")
     st.markdown(
-        '<div class="page-sub">Поиск, фильтры, сортировка и доступ к карточкам отправок</div>',
+        '<div class="page-sub">Поиск, фильтрация и доступ к карточкам отправок</div>',
         unsafe_allow_html=True,
     )
 
-    rows = _registry_rows(connection)
+    query = st.text_input(
+        "Поиск по номеру отправки, контейнеру, покупателю или партии", key="reg_search"
+    ).strip().lower()
 
-    col1, col2, col3, col4 = st.columns([2, 1, 1, 1])
-    query = col1.text_input("Поиск (номер, контейнер, покупатель, партия)", key="reg_search").strip().lower()
-    status_filter = col2.multiselect(
+    status_col, route_col, buyer_col, clear_col = st.columns([1, 1, 1, 0.8])
+    status_filter = status_col.multiselect(
         "Статус проверки", ["ready", "blocked"],
         format_func=lambda v: _label(VALIDATION_LABELS, v), key="reg_status",
     )
     route_options = sorted({row["route_id"] for row in rows if row["route_id"]})
-    route_filter = col3.selectbox("Маршрут", ["Все"] + route_options, key="reg_route")
+    route_filter = route_col.selectbox("Маршрут", ["Все"] + route_options, key="reg_route")
     buyer_options = sorted({row["buyer"] for row in rows if row["buyer"]})
-    buyer_filter = col4.selectbox("Покупатель", ["Все"] + buyer_options, key="reg_buyer")
+    buyer_filter = buyer_col.selectbox("Покупатель", ["Все"] + buyer_options, key="reg_buyer")
+    clear_col.write("")
+    clear_col.button("Сбросить фильтры", on_click=_clear_registry_filters, width="stretch")
 
     def matches(row: dict) -> bool:
         if status_filter and row["validation_status"] not in status_filter:
@@ -993,68 +995,80 @@ def render_registry(connection: sqlite3.Connection, user: dict) -> None:
 
     filtered = [row for row in rows if matches(row)]
 
-    sort_col, asc_col, size_col, clear_col = st.columns([2, 1, 1, 1])
     sort_labels = {
-        "Отправка": "shipment_id", "Контейнер": "container_number",
-        "Партия": "batch_number", "Покупатель": "buyer",
-        "Маршрут": "route_id", "Проверка": "validation_status",
+        "Номер отправки": "shipment_id",
+        "Покупатель": "buyer",
+        "Статус проверки": "validation_status",
     }
+    sort_col, asc_col, _spacer = st.columns([1, 1, 2])
     sort_key = sort_col.selectbox("Сортировка", list(sort_labels), key="reg_sort")
     ascending = asc_col.checkbox("По возрастанию", value=True, key="reg_asc")
-    page_size = size_col.selectbox("Строк на странице", [10, 20, 50], index=1, key="reg_size")
-    clear_col.write("")
-    clear_col.button("Сбросить фильтры", on_click=_clear_registry_filters, width="stretch")
-
     filtered.sort(key=lambda r: (r[sort_labels[sort_key]] or ""), reverse=not ascending)
 
-    st.caption(f"Найдено отправок: {len(filtered)} из {len(rows)}")
+    total_pages = max(1, math.ceil(len(filtered) / REGISTRY_PAGE_SIZE))
+    page = min(max(1, st.session_state.get("reg_page", 1)), total_pages)
+    st.session_state.reg_page = page
+    start = (page - 1) * REGISTRY_PAGE_SIZE
+    page_rows = filtered[start:start + REGISTRY_PAGE_SIZE]
+    shown = len(page_rows)
+
+    st.markdown(
+        f'<div class="reg-summary">Всего отправок: {total_all} · '
+        f'Показано {shown} из {len(filtered)} · Страница {page} из {total_pages}</div>',
+        unsafe_allow_html=True,
+    )
+
     if not filtered:
         st.info("Ничего не найдено.")
         return
 
-    total_pages = max(1, math.ceil(len(filtered) / page_size))
-    page = min(max(1, st.session_state.get("reg_page", 1)), total_pages)
-    st.session_state.reg_page = page
-    start = (page - 1) * page_size
-    page_rows = filtered[start:start + page_size]
+    # A real, structured data grid (glide-data-grid canvas): six fixed-width
+    # columns, consistent row heights, no overlap or broken wrapping, and
+    # built-in horizontal scrolling when the viewport is narrow. This replaces
+    # the previous st.columns()/st.button() grid, whose per-cell layout could
+    # never be aligned reliably with CSS.
+    frame = pd.DataFrame(
+        [
+            {
+                "Номер отправки": row["shipment_id"],
+                "Контейнер": row["container_number"] or "—",
+                "Покупатель": row["buyer"] or "—",
+                "Маршрут": row["route_id"] or "—",
+                "Количество документов": row["doc_count"],
+                "Статус проверки": (
+                    "Готова" if row["validation_status"] == "ready" else "Заблокирована"
+                ),
+            }
+            for row in page_rows
+        ]
+    )
 
-    column_widths = [1.0, 1.15, 1.6, 0.7, 1.15, 1.1]
-    headers = [
-        "Отправка", "Контейнер", "Покупатель", "Маршрут",
-        "Количество документов", "Статус проверки",
-    ]
+    # The widget key changes with the page and with a nonce so a selection is
+    # never replayed: returning from a card does not immediately reopen it.
+    nonce = st.session_state.get("reg_table_nonce", 0)
+    event = st.dataframe(
+        frame.style.map(_registry_status_style, subset=["Статус проверки"]),
+        width="stretch",
+        hide_index=True,
+        on_select="rerun",
+        selection_mode="single-row",
+        column_config={
+            "Номер отправки": st.column_config.TextColumn("Номер отправки", width=120),
+            "Контейнер": st.column_config.TextColumn("Контейнер", width=140),
+            "Покупатель": st.column_config.TextColumn("Покупатель", width=150),
+            "Маршрут": st.column_config.TextColumn("Маршрут", width=80),
+            "Количество документов": st.column_config.NumberColumn(
+                "Количество документов", width=160
+            ),
+            "Статус проверки": st.column_config.TextColumn("Статус проверки", width=130),
+        },
+        key=f"registry_table_{nonce}_{page}",
+    )
 
-    with st.container(key="registry_head"):
-        head_cells = st.columns(column_widths, vertical_alignment="center")
-        for cell, title in zip(head_cells, headers):
-            cell.markdown(f'<div class="reg-th">{title}</div>', unsafe_allow_html=True)
-
-    with st.container(key="registry_table"):
-        for row in page_rows:
-            cells = st.columns(column_widths, vertical_alignment="center")
-            if cells[0].button(row["shipment_id"], key=f"reg-id-{row['shipment_id']}"):
-                _open_card(row["shipment_id"])
-            cells[1].markdown(
-                f'<div class="reg-td">{html.escape(str(row["container_number"]))}</div>',
-                unsafe_allow_html=True,
-            )
-            cells[2].markdown(
-                f'<div class="reg-td">{html.escape(str(row["buyer"]))}</div>',
-                unsafe_allow_html=True,
-            )
-            cells[3].markdown(
-                f'<div class="reg-td">{html.escape(str(row["route_id"]))}</div>',
-                unsafe_allow_html=True,
-            )
-            cells[4].markdown(
-                f'<div class="reg-td">{row["doc_count"]}</div>',
-                unsafe_allow_html=True,
-            )
-            ready = row["validation_status"] == "ready"
-            badge = _badge(
-                "Готова" if ready else "Заблокирована", "ready" if ready else "blocked"
-            )
-            cells[5].markdown(f'<div class="reg-td">{badge}</div>', unsafe_allow_html=True)
+    selected = event.selection.rows if event and event.selection else []
+    if selected:
+        st.session_state.reg_table_nonce = nonce + 1
+        _open_card(page_rows[selected[0]]["shipment_id"])
 
     nav = st.columns([1, 3, 1])
     if nav[0].button("← Назад", disabled=page <= 1, width="stretch"):
@@ -1068,10 +1082,10 @@ def render_registry(connection: sqlite3.Connection, user: dict) -> None:
         st.session_state.reg_page = page + 1
         st.rerun()
 
-    st.markdown('<div class="muted">Нажмите на строку, чтобы открыть карточку отправки.</div>', unsafe_allow_html=True)
-    manual = st.selectbox("Или выберите номер отправки", [row["shipment_id"] for row in filtered])
-    if st.button("Открыть карточку", type="primary"):
-        _open_card(manual)
+    st.markdown(
+        '<div class="muted">Нажмите на любую строку, чтобы открыть карточку отправки.</div>',
+        unsafe_allow_html=True,
+    )
 
 
 # --------------------------------------------------------------------------
